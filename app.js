@@ -71,7 +71,7 @@
   ];
   const POSES = ["front", "side", "back"];
   // Only general defaults: age, height, weight and calorie target come from Settings on each device.
-  const DEFAULT_PROFILE = { name: "", sex: "male", age: null, heightCm: null, weightKg: null, goalKg: null, activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: {} };
+  const DEFAULT_PROFILE = { name: "", sex: "male", age: null, heightCm: null, weightKg: null, goalKg: null, goalBf: null, goalBelly: null, goalText: "", foodNotes: "", trainNotes: "", activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: {} };
 
   const svg = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const I = {
@@ -800,13 +800,20 @@
     const last = ws[ws.length - 1];
     const avg = last ? avgWeight(last.date) : null;
     const prev = last ? avgWeight(addDays(last.date, -7)) : null;
-    const first = ws[0];
+    const first = ws[0], goal = num(prof().goalKg);
+    // Distance to the goal from the 7-day average, in whichever direction the goal lies from the first weigh-in.
+    let goalLine = "";
+    if (goal && avg) {
+      const losing = (first ? first.v : avg) >= goal, left = losing ? avg - goal : goal - avg;
+      goalLine = `<p class="goal-line">Goal <b>${fmt(goal, 1)} kg</b>: ${left > 0.05 ? `${fmt(left, 1)} kg to ${losing ? "lose" : "gain"}` : "reached"}</p>`;
+    }
     return `<section class="card"><div class="card-h"><h2>Weight</h2><small>Every morning, after the toilet, before food</small></div>
       <div class="grid3">
         <label class="q span-n" for="b-weight">Today<div class="inp-u"><input id="b-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" data-date="${td}" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div></label>
         <div class="tile"><span class="t-l">7-day average</span><span class="t-v">${avg ? fmt(avg, 1) : "–"}<small> kg</small></span>${avg && prev ? deltaLine(avg - prev, "vs last week", true) : `<span class="t-d">needs a week of data</span>`}</div>
         <div class="tile"><span class="t-l">Since first weigh-in</span><span class="t-v">${first && avg && ws.length > 1 ? signed(avg - first.v, 1) : "–"}<small> kg</small></span><span class="t-d">${first ? "from " + fmt(first.v, 1) + " kg on " + esc(fmtDate(first.date, { day: "numeric", month: "short" })) : "no weigh-ins yet"}</span></div>
       </div>
+      ${goalLine}
       ${weightChart(60)}
     </section>`;
   }
@@ -819,7 +826,7 @@
     let seen = false;
     dates.forEach((d) => { if (raw.has(d)) seen = true; if (seen) { const v = avgWeight(d); if (v != null) avg.set(d, v); } });
     return chart("wt", {
-      label: "Weight over the last 60 days", dates, unit: "kg", dec: 1, endLabel: true,
+      label: "Weight over the last 60 days", dates, unit: "kg", dec: 1, endLabel: true, target: num(prof().goalKg) || null, targetLabel: "Goal",
       series: [{ name: "Weigh-in", kind: "dot", color: "var(--dot)", vals: raw }, { name: "7-day average", kind: "line", color: "var(--accent)", vals: avg }],
       empty: "Your weigh-ins and the 7-day average line appear here.",
     });
@@ -858,11 +865,13 @@
     const list = Object.values(S.col.measures).filter((m) => m && m.date && MEAS.some((f) => m[f.k] != null)).sort((a, b) => (a.date < b.date ? 1 : -1));
     if (!list.length) return `<section class="card"><h2>Check-in history</h2><p class="empty">Your first check-in becomes the baseline. Do it before week 1 starts.</p></section>`;
     const cols = MEAS.filter((f) => list.some((m) => m[f.k] != null));
+    const goalBelly = num(prof().goalBelly), goalBf = num(prof().goalBf);
     const first = list[list.length - 1], last = list[0];
     const belly = list.filter((m) => m.belly != null).slice().reverse();
     return `<section class="card"><h2>Check-in history</h2>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th>${cols.map((f) => `<th class="n">${esc(f.s || f.l.replace(/ \(.*\)/, ""))}</th>`).join("")}</tr></thead><tbody>
         ${list.length > 1 ? `<tr class="cur"><td><b>Change</b></td>${cols.map((f) => `<td class="n"><b>${first[f.k] != null && last[f.k] != null ? signed(last[f.k] - first[f.k], 1) : "–"}</b></td>`).join("")}</tr>` : ""}
+        ${goalBelly || goalBf ? `<tr><td><b>Goal</b></td>${cols.map((f) => `<td class="n">${f.k === "belly" && goalBelly ? fmt(goalBelly, 1) : f.k === "bf" && goalBf ? fmt(goalBf, 1) : ""}</td>`).join("")}</tr>` : ""}
         ${list.map((m) => `<tr><td><button class="link" data-act="bodydate" data-date="${m.date}">${esc(fmtDate(m.date, { day: "numeric", month: "short" }))}</button></td>${cols.map((f) => `<td class="n">${m[f.k] != null ? fmt(m[f.k], 1) : "–"}</td>`).join("")}</tr>`).join("")}
       </tbody></table></div>
       ${belly.length > 1 ? `<h3>Belly</h3>${chart("belly", { label: "Belly measurement at each check-in", dates: belly.map((m) => m.date), unit: "in", dec: 1, endLabel: true, series: [{ name: "Belly", kind: "line", color: "var(--accent)", vals: new Map(belly.map((m) => [m.date, m.belly])) }] })}` : ""}
@@ -1000,7 +1009,7 @@
     }
     CH[id] = { W, L, band, n, xs: o.dates.map((_, i) => xAt(i)), dates: o.dates, series: o.series, unit: o.unit, dec: o.dec || 0 };
     const keys = o.series.length > 1 ? o.series.map((s) => `<span><i class="${s.kind === "line" ? "ln" : "dot"}" style="background:${s.color}"></i>${esc(s.name)}</span>`) : [];
-    if (o.target) keys.push(`<span><i class="ln" style="background:var(--ink-2)"></i>Target ${fmt(o.target)}${o.unit && o.unit !== "steps" ? " " + esc(o.unit) : ""}</span>`);
+    if (o.target) keys.push(`<span><i class="ln" style="background:var(--ink-2)"></i>${esc(o.targetLabel || "Target")} ${fmt(o.target, o.dec || 0)}${o.unit && o.unit !== "steps" ? " " + esc(o.unit) : ""}</span>`);
     const legend = keys.length ? `<div class="legend">${keys.join("")}</div>` : "";
     return `${legend}<div class="chart" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}">${g}<line class="xh" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/><rect class="hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/></svg><div class="tip" hidden></div></div>`;
   }
@@ -1102,7 +1111,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 18; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 19; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1479,14 +1488,15 @@
   }
 
   function foodPrompt(note, grams, nPhotos) {
-    const hasPhoto = nPhotos > 0;
+    const hasPhoto = nPhotos > 0, food = prof().foodNotes;
     return [
       "You are a sports nutritionist who knows Indian home and restaurant food well (IFCT 2017 and USDA values).",
       nPhotos > 1 ? `Estimate the nutrition of the meal in the ${nPhotos} attached photos. They show the same meal from different angles or its separate dishes, so count each item once.`
         : hasPhoto ? "Estimate the nutrition of the food in the attached photo." : "Estimate the nutrition of the food described below.",
       note ? `The person says: """${String(note).slice(0, 1500)}"""` : "",
       grams ? `Total weight of all the food: ${grams} g. Split that weight across the items realistically.` : "No total weight was given. Estimate portions from the photo or description using typical South Indian servings: 1 idli about 45 g, 1 plain dosa about 55 g, 1 hotel masala dosa about 200 g, 1 medu vada about 45 g, 1 katori of sambar, kootu or poriyal about 100 to 150 g, 1 cup cooked rice about 150 g, a full meals plate about 900 g, 1 chapati about 42 g.",
-      "Assume South Indian home-style cooking (coconut, coconut or gingelly oil, ghee on dosa and pongal) with normal amounts of oil unless it looks like hotel food, and include the cooking fat in each dish's numbers. Deep-fried items such as vada, bonda and bajji absorb oil, so count it. The person eats no eggs and no meat other than chicken, so read ambiguous items accordingly.",
+      "Assume South Indian home-style cooking (coconut, coconut or gingelly oil, ghee on dosa and pongal) with normal amounts of oil unless it looks like hotel food, and include the cooking fat in each dish's numbers. Deep-fried items such as vada, bonda and bajji absorb oil, so count it.",
+      food ? `What the person eats, in their words: """${food}""" Read ambiguous items accordingly.` : "",
       "List each distinct item separately (for example rice, sambar and poriyal as three items). Name each by its plain everyday name, like \"Dosa\", \"Rice\", \"Chapati\", \"Sambar\" or \"Beans poriyal\", with no sizes or adjectives, so it can be matched to the food list.",
       "Units: p (protein), c (carbs), f (fat), fib (fiber), sug (sugar), sf (saturated fat) in grams; na (sodium), k (potassium), ca (calcium), fe (iron), mg (magnesium), zn (zinc), vc (vitamin C) in mg; b12 and vd (vitamin D) in mcg. Every value is the total for that item's grams, not per 100 g. notes is one short sentence on what you assumed.",
     ].filter(Boolean).join("\n");
@@ -1701,7 +1711,6 @@
         <label class="f" for="s-age">Age<input id="s-age" type="number" min="14" max="90" value="${p.age == null ? "" : p.age}"></label>
         <label class="f" for="s-h">Height<div class="inp-u"><input id="s-h" type="number" step="0.5" min="120" max="230" value="${p.heightCm == null ? "" : p.heightCm}" placeholder="e.g. 175"><em>cm</em></div></label>
         <label class="f" for="s-w">Weight now<div class="inp-u"><input id="s-w" type="number" step="0.1" min="30" max="250" value="${p.weightKg == null ? "" : p.weightKg}" placeholder="e.g. 78"><em>kg</em></div></label>
-        <label class="f" for="s-goal">Goal weight<div class="inp-u"><input id="s-goal" type="number" step="0.1" min="30" max="250" value="${p.goalKg == null ? "" : p.goalKg}" placeholder="optional"><em>kg</em></div></label>
         <label class="f" for="s-sex">Sex${sel("s-sex", [["male", "Male"], ["female", "Female"]], p.sex)}</label>
         <label class="f" for="s-act">Activity${sel("s-act", [[1.375, "Light: desk job, 3 workouts"], [1.55, "Moderate: desk job, 5–6 workouts"], [1.65, "High: active job or 6 workouts + runs"], [1.725, "Very high: physical job + training"]], p.activity)}</label>
         <label class="f" for="s-def">Deficit${sel("s-def", [[10, "Gentle, 10%"], [15, "Steady, 15%"], [20, "Standard, 20%"], [25, "Aggressive, 25%"]], p.deficit)}</label>
@@ -1716,7 +1725,21 @@
         <label class="f" for="o-c">Carbs<div class="inp-u"><input id="o-c" type="number" min="0" value="${o.c || ""}"><em>g</em></div></label>
         <label class="f" for="o-f">Fat<div class="inp-u"><input id="o-f" type="number" min="0" value="${o.f || ""}"><em>g</em></div></label>
       </div>
-      <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile</button></div>
+
+      <h3>Goals</h3>
+      <div class="grid3">
+        <label class="f" for="s-goal">Weight<div class="inp-u"><input id="s-goal" type="number" step="0.1" min="30" max="250" value="${p.goalKg == null ? "" : p.goalKg}" placeholder="–"><em>kg</em></div></label>
+        <label class="f" for="s-gbf">Body fat<div class="inp-u"><input id="s-gbf" type="number" step="0.5" min="3" max="50" value="${p.goalBf == null ? "" : p.goalBf}" placeholder="–"><em>%</em></div></label>
+        <label class="f span-n" for="s-gbelly">Belly<div class="inp-u"><input id="s-gbelly" type="number" step="0.5" min="15" max="70" value="${p.goalBelly == null ? "" : p.goalBelly}" placeholder="–"><em>in</em></div></label>
+      </div>
+      <label class="f" for="s-gtext">What you're working towards<textarea id="s-gtext" rows="2" maxlength="300" placeholder="e.g. Lose fat, keep my strength, run a 5K">${esc(p.goalText || "")}</textarea></label>
+      <p class="muted">Each goal is optional. Weight shows how far you have to go and draws a goal line on the weight chart; body fat and belly appear in your check-in history.</p>
+
+      <h3>Notes for Claude</h3>
+      <label class="f" for="s-food">Food: what you eat and don't<textarea id="s-food" rows="2" maxlength="300" placeholder="e.g. Pescatarian, no peanuts">${esc(p.foodNotes || "")}</textarea></label>
+      <label class="f" for="s-train">Training<textarea id="s-train" rows="2" maxlength="300" placeholder="e.g. Lifting three days a week, new to running">${esc(p.trainNotes || "")}</textarea></label>
+      <p class="muted">Photo estimates and the weekly review read these, with your goals. Like everything else, they stay on this phone.</p>
+      <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile and goals</button></div>
 
       <hr class="sep">
       <h3>Claude estimates</h3>
@@ -1910,9 +1933,18 @@
         weightKg: dd.weight == null ? null : dd.weight, steps: dd.steps == null ? null : dd.steps, sleepH: dd.sleep == null ? null : dd.sleep, skincareDone: !!(dd.checks && dd.checks.skin),
       });
     }
+    // Everything about the person comes from their own Settings on this phone; nothing personal is in the code.
+    const said = (label, s) => (s ? `${label}, in their words: """${s}"""` : "");
+    const about = [
+      `${p.age ? p.age + "-year-old " : ""}${p.sex === "female" ? "woman" : "man"}. Lifting comes from Hevy and cardio is logged separately. Weeks start on Sunday.`,
+      said("Their goal", p.goalText), said("Training", p.trainNotes), said("Food", p.foodNotes),
+      `They can manage about ${p.proteinMax || 120} g protein a day at most.`,
+    ].filter(Boolean).join("\n");
+    const goals = [p.goalKg ? `weight ${p.goalKg} kg` : "", p.goalBf ? `body fat ${p.goalBf}%` : "", p.goalBelly ? `belly ${p.goalBelly} in` : ""].filter(Boolean).join(", ");
     return `You are a direct, encouraging strength and nutrition coach. Write a weekly check-in addressed to the person as "you".
-About them: 24-year-old man easing back into training after a 60-day break with almost no activity, taking it slowly at first. Goal: a lean, shredded swimmer's physique (broad shoulders, lats, arms, visible abs, leaner athletic legs). Eats vegetarian food plus chicken, no eggs, and can manage 100–120 g protein a day at most. Logs lifting in Hevy and cardio separately. Weeks start on Sunday.
-Daily targets: ${t.kcal} kcal, ${t.p} g protein, ${t.c} g carbs, ${t.f} g fat, 35 g fiber. Step goal ${stepGoal()}. Height ${p.heightCm || "unknown"} cm, goal weight ${p.goalKg || "unknown"} kg.
+About them:
+${about}
+Daily targets: ${t.kcal} kcal, ${t.p} g protein, ${t.c} g carbs, ${t.f} g fat, 35 g fiber. Step goal ${stepGoal()}. Height ${p.heightCm || "unknown"} cm. Goals: ${goals || "none set"}.
 Weight trend: ${rateCheck().short}.
 Last 7 days as JSON: ${JSON.stringify(rows)}
 Days with foodLogged false were not tracked, so don't count them as zero intake.
@@ -2169,14 +2201,16 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     cmppose(el) { S.ui.cmpPose = el.dataset.pose; render(); },
     saveprofile() {
       const p = {
-        name: val("s-name").trim().slice(0, 40), age: num(val("s-age")), heightCm: num(val("s-h")), weightKg: num(val("s-w")), goalKg: num(val("s-goal")),
+        name: val("s-name").trim().slice(0, 40), age: num(val("s-age")), heightCm: num(val("s-h")), weightKg: num(val("s-w")),
+        goalKg: num(val("s-goal")), goalBf: num(val("s-gbf")), goalBelly: num(val("s-gbelly")),
+        goalText: val("s-gtext").trim().slice(0, 300), foodNotes: val("s-food").trim().slice(0, 300), trainNotes: val("s-train").trim().slice(0, 300),
         sex: val("s-sex") || "male", activity: num(val("s-act")) || 1.55, deficit: num(val("s-def")) || 20, proteinMax: num(val("s-pmax")) || 120,
         stepGoal: num(val("s-steps")) || 6000,
         override: { kcal: num(val("o-kcal")), p: num(val("o-p")), c: num(val("o-c")), f: num(val("o-f")) },
       };
       Store.put("config", "profile", p);
       closeSheet();
-      toast("Targets updated");
+      toast("Profile and goals saved");
     },
     export() { exportBackup(); },
     "import-cancel"() { S.sheet.importData = null; renderSheet(); },
