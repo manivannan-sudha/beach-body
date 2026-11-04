@@ -85,8 +85,6 @@
     check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
     trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
     spark: svg('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>'),
-    circle: svg('<circle cx="12" cy="12" r="7.5"/>'),
-    down: svg('<path d="M6 9l6 6 6-6"/>'),
     mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>'),
     trophy: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1a3 3 0 0 0 3 3M16 6h3v1a3 3 0 0 1-3 3M12 13v4M8.5 20h7M10 17h4"/>'),
   };
@@ -446,9 +444,10 @@
         ${macroRow("Fiber", tot.fib, t.fib, "var(--c-fib)")}
       </div>
     </section>
-    ${dayCard(d)}
+    ${trainingCard(d)}
+    ${quickCard(d)}
     ${foodCard(d)}
-    ${microCard(tot, isToday ? "Today" : fmtDate(d), "today")}`;
+    ${microCard(tot, "Micronutrients", isToday ? "Today" : fmtDate(d))}`;
   }
 
   function dial(eaten, target) {
@@ -482,27 +481,22 @@
     return `<div class="mrow"><div class="mrow-top"><span class="mlabel"><i style="background:${color}"></i>${label}</span><span class="mval"><b>${fmt(v)}</b> / ${fmt(t)} g</span></div><div class="track"><div class="fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div></div>`;
   }
 
-  // The day in one card: the quick numbers, the gym and skincare checks, and what was trained.
-  function dayCard(d) {
-    const dd = day(d), wo = workoutsOn(d), checks = dd.checks || {};
-    const check = (k, label) => {
-      const on = k === "gym" ? gymDone(d) : !!checks[k];
-      // A saved workout already counts as the gym, so that check can't be untapped.
-      if (k === "gym" && wo.length) return `<span class="chip good">${I.check}${label}</span>`;
-      return `<button class="chip${on ? " good" : ""}" data-act="check" data-k="${k}" aria-pressed="${on}">${on ? I.check : I.circle}${label}</button>`;
-    };
-    return `<section class="card day-card">
-      <div class="quick">
-        <label class="q" for="q-weight">Weight<div class="inp-u"><input id="q-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div></label>
-        <label class="q" for="q-steps">Steps<input id="q-steps" type="number" inputmode="numeric" step="100" min="0" data-field="steps" value="${dd.steps == null ? "" : dd.steps}" placeholder="–" title="Goal ${fmt(stepGoal())}"></label>
-        <div class="q"><span>Water, L</span><div class="water"><button data-act="water" data-n="-250" aria-label="Remove 250 ml">−</button><b>${fmt((dd.water || 0) / 1000, 2)}</b><button data-act="water" data-n="250" aria-label="Add 250 ml">+</button></div></div>
-        <label class="q" for="q-sleep">Sleep<div class="inp-u"><input id="q-sleep" type="number" inputmode="decimal" step="0.5" min="0" max="16" data-field="sleep" value="${dd.sleep == null ? "" : dd.sleep}" placeholder="–"><em>h</em></div></label>
-      </div>
-      <div class="day-acts"><div class="chips">${check("gym", "Gym")}${check("skin", "Skincare")}</div>
-        <div class="row tight"><button class="btn small" data-act="hevy">${I.plus}Workout</button><button class="btn small" data-act="cardio">${I.plus}Cardio</button></div>
-      </div>
+  // What was trained on this day: Hevy workouts and cardio. No plan is set for now.
+  function trainingCard(d) {
+    const wo = workoutsOn(d), checks = day(d).checks || {};
+    const gymChip = wo.length ? `<span class="chip good">${I.check}Gym done</span>`
+      : checks.gym ? `<button class="chip good" data-act="check" data-k="gym">${I.check}Gym done</button>`
+      : `<button class="chip" data-act="check" data-k="gym">Mark gym done</button>`;
+    const skinChip = checks.skin ? `<button class="chip good" data-act="check" data-k="skin">${I.check}Skincare done</button>`
+      : `<button class="chip" data-act="check" data-k="skin">Mark skincare done</button>`;
+    return `<section class="card">
+      <div class="card-h"><h2>Training</h2><span class="eyebrow">${DOW_LONG[dow(d)]}</span></div>
+      ${wo.length || cardioOf(d).length ? "" : `<p class="muted">Nothing logged yet. Paste a Hevy workout or log a walk, run or ride.</p>`}
       ${workoutList(wo)}
       ${cardioList(d)}
+      <div class="spread"><div class="chips">${gymChip}${skinChip}</div>
+        <div class="row"><button class="btn small" data-act="hevy">Paste from Hevy</button><button class="btn small" data-act="cardio">Log cardio</button></div>
+      </div>
     </section>`;
   }
 
@@ -518,13 +512,23 @@
     return `<ul class="items">${wo.map((w) => {
       const exs = w.exercises || [], sets = exs.reduce((s, e) => s + (e.sets || []).length, 0);
       const pr = Object.keys(st.prs[w.id] || {}).map((k) => st.byKey.get(k).name);
-      return `<li class="item" data-act="tab" data-tab="train" data-sub="hevy" role="button" tabindex="0" aria-label="${esc(w.title || "Workout")}${pr.length ? ", PRs in " + esc(pr.join(", ")) : ""}"><div class="nm">${esc(w.title || "Workout")}<small>${exs.length} exercise${exs.length === 1 ? "" : "s"} · ${sets} sets · ${fmt(w.volumeKg != null ? w.volumeKg : volumeOf(exs))} kg</small></div>${pr.length ? `<span class="chip good">${I.trophy}${pr.length} PR${pr.length === 1 ? "" : "s"}</span>` : "<span></span>"}<span></span></li>`;
+      return `<li class="item" data-act="tab" data-tab="train" data-sub="hevy" role="button" tabindex="0"><div class="nm">${esc(w.title || "Workout")}<small>${exs.length} exercise${exs.length === 1 ? "" : "s"} · ${sets} sets · ${fmt(w.volumeKg != null ? w.volumeKg : volumeOf(exs))} kg${pr.length ? " · PR: " + esc(pr.join(", ")) : ""}</small></div>${pr.length ? `<span class="chip good">${I.trophy}${pr.length} PR${pr.length === 1 ? "" : "s"}</span>` : "<span></span>"}<span></span></li>`;
     }).join("")}</ul>`;
   }
   function cardioList(d) {
     const list = cardioOf(d);
     if (!list.length) return "";
     return `<ul class="items">${list.map((c) => `<li class="item" style="cursor:default"><div class="nm">${esc(cardioLabel(c.type))}<small>${[c.min ? fmt(c.min) + " min" : "", c.km ? fmt(c.km, 2) + " km" : "", paceText(c), c.rpe ? "effort " + c.rpe + "/10" : "", c.note ? esc(c.note) : ""].filter(Boolean).join(" · ")}</small></div><span></span><button class="icon-btn" data-act="delcardio" data-date="${d}" data-id="${esc(c.id)}" aria-label="Delete ${esc(cardioLabel(c.type))}">${I.trash}</button></li>`).join("")}</ul>`;
+  }
+
+  function quickCard(d) {
+    const dd = day(d);
+    return `<section class="card"><div class="quick">
+      <label class="q" for="q-weight">Weight<div class="inp-u"><input id="q-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div></label>
+      <label class="q" for="q-steps"><span>Steps <small>goal ${fmt(stepGoal())}</small></span><input id="q-steps" type="number" inputmode="numeric" step="100" min="0" data-field="steps" value="${dd.steps == null ? "" : dd.steps}" placeholder="–"></label>
+      <div class="q"><span>Water <small>goal 3.5 L</small></span><div class="water"><button data-act="water" data-n="-250" aria-label="Remove 250 ml">−</button><b>${fmt((dd.water || 0) / 1000, 2)} L</b><button data-act="water" data-n="250" aria-label="Add 250 ml">+</button></div></div>
+      <label class="q" for="q-sleep">Sleep<div class="inp-u"><input id="q-sleep" type="number" inputmode="decimal" step="0.5" min="0" max="16" data-field="sleep" value="${dd.sleep == null ? "" : dd.sleep}" placeholder="–"><em>h</em></div></label>
+    </div></section>`;
   }
 
   function guessMeal() {
@@ -539,44 +543,33 @@
     return `<li class="item" data-act="entry" data-id="${esc(e.id)}" role="button" tabindex="0"><div class="nm">${esc(e.name)}<small>${fmt(e.g)} g${src ? " · " + src : ""}</small></div><div class="v">${fmt(e.n.kcal)}<small>kcal</small></div><div class="v">${fmt(e.n.p)}<small>prot</small></div></li>`;
   }
 
-  // Each meal is one line (what's in it, kcal and protein) that opens to its items, so a full day fits on screen.
   function foodCard(d) {
     const items = foodsOf(d);
     const yItems = foodsOf(addDays(d, -1));
-    const open = S.ui.openMeals || {};
-    return `<section class="card"><div class="card-h"><h2>Food</h2><div class="row tight"><button class="btn small" data-act="guide">Guide</button><button class="btn small" data-act="addfood" data-mode="voice" aria-label="Log food by voice">${I.mic}</button><button class="btn small primary" data-act="addfood">${I.plus}Add food</button></div></div>
-    <div class="meals">${MEALS.map(([k, label]) => {
+    return `<section class="card"><div class="card-h"><h2>Food</h2><div class="row"><button class="btn small" data-act="guide">Food guide</button><button class="btn small" data-act="addfood" data-mode="voice" aria-label="Log food by voice">${I.mic}Voice</button><button class="btn small primary" data-act="addfood">${I.plus}Add food</button></div></div>
+    ${MEALS.map(([k, label]) => {
       const list = items.filter((e) => (e.meal || "other") === k);
       if (k === "other" && !list.length) return "";
       const sum = list.reduce((a, e) => addN(a, e.n), zeroN());
       const canCopy = !list.length && yItems.some((e) => e.meal === k);
-      const isOpen = !!open[k] && list.length > 0;
-      const head = list.length
-        ? `<button class="meal-t" data-act="mealtoggle" data-meal="${k}" aria-expanded="${isOpen}"><span class="mn">${label}</span><span class="mk"><b>${fmt(sum.kcal)}</b> kcal · ${fmt(sum.p)} g protein</span><span class="mp">${esc(list.map((e) => e.name).join(", "))}</span></button>`
-        : `<div class="meal-t empty-meal"><span class="mn">${label}</span>${canCopy ? `<button class="link" data-act="copymeal" data-meal="${k}">Same as yesterday</button>` : `<span class="mp">Nothing yet</span>`}</div>`;
-      return `<div class="meal${isOpen ? " open" : ""}"><div class="meal-h">${head}<button class="icon-btn" data-act="addfood" data-meal="${k}" aria-label="Add to ${label}">${I.plus}</button></div>
-        ${isOpen ? `<ul class="items">${list.map(itemRow).join("")}</ul><button class="link meal-save" data-act="savemeal-open" data-meal="${k}">Save as a meal</button>` : ""}
+      return `<div class="meal"><div class="meal-h"><h3>${label}</h3><span class="sum">${list.length ? `${fmt(sum.kcal)} kcal · ${fmt(sum.p)} g protein` : ""}</span>
+        ${canCopy ? `<button class="link" data-act="copymeal" data-meal="${k}">Same as yesterday</button>` : ""}
+        ${list.length ? `<button class="link" data-act="savemeal-open" data-meal="${k}">Save meal</button>` : ""}
+        <button class="icon-btn" data-act="addfood" data-meal="${k}" aria-label="Add to ${label}">${I.plus}</button></div>
+        ${list.length ? `<ul class="items">${list.map(itemRow).join("")}</ul>` : ""}
       </div>`;
-    }).join("")}</div>
-    ${items.length ? "" : `<p class="empty">Nothing logged yet. Search the Indian food list, say it with the mic, or snap a photo and Claude estimates it.</p>`}
+    }).join("")}
+    ${items.length ? "" : `<p class="empty">Nothing logged yet. Snap a photo of your plate and Claude estimates it, or search the Indian food list.</p>`}
     </section>`;
   }
 
-  // Micronutrients fold into one line (how many limits are passed and targets met) and open on a tap.
   const fmtMicro = (v) => (Math.abs(v) < 10 ? fmt(v, 1) : fmt(v));
-  function microCard(tot, sub, id) {
-    const open = !!(S.ui.microOpen || {})[id];
-    const val = (m) => tot[m.k] || 0;
-    const over = MICROS.filter((m) => m.max && val(m) > m.max).length;
-    const mins = MICROS.filter((m) => m.min), met = mins.filter((m) => val(m) >= m.min).length;
-    return `<section class="card micro">
-      <h2 class="ct"><button class="card-toggle" data-act="microtoggle" data-id="${id}" aria-expanded="${open}"><span class="ct-t">Micronutrients<small>${esc(sub)}</small></span><span class="chips">${over ? `<span class="chip warn">${over} over limit</span>` : ""}<span class="chip${met === mins.length ? " good" : ""}">${met}/${mins.length} met</span></span>${I.down}</button></h2>
-      ${open ? `<div class="micros">${MICROS.map((m) => {
-        const v = val(m), tg = m.min || m.max, pct = tg ? (v / tg) * 100 : 0;
-        const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--good)" : "var(--accent)";
-        return `<div class="mi"><div class="mi-top"><span>${m.label}</span><span>${fmtMicro(v)} / ${m.max ? "≤ " : ""}${fmtMicro(tg)} ${m.unit}</span></div><div class="track"><div class="fill" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div></div>`;
-      }).join("")}</div><small>Daily values for an adult man (ICMR and US DRI). Sugar, saturated fat and sodium are upper limits. All numbers are estimates.</small>` : ""}
-    </section>`;
+  function microCard(tot, title, sub) {
+    return `<section class="card"><div class="card-h"><h2>${title}</h2><small>${esc(sub)}</small></div><div class="micros">${MICROS.map((m) => {
+      const v = tot[m.k] || 0, tg = m.min || m.max, pct = tg ? (v / tg) * 100 : 0;
+      const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--good)" : "var(--accent)";
+      return `<div class="mi"><div class="mi-top"><span>${m.label}</span><span>${fmtMicro(v)} / ${m.max ? "≤ " : ""}${fmtMicro(tg)} ${m.unit}</span></div><div class="track"><div class="fill" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div></div>`;
+    }).join("")}</div><small>Daily values for an adult man (ICMR and US DRI). Sugar, saturated fat and sodium are upper limits. All numbers are estimates.</small></section>`;
   }
 
   // ----- Train -----
@@ -713,8 +706,7 @@
     recent.sort((a, b) => (a.s.date < b.s.date ? 1 : a.s.date > b.s.date ? -1 : 0));
     const short = { day: "numeric", month: "short" };
     return `<section class="card"><div class="card-h"><h2>Recent PRs</h2><small>last 30 days</small></div>
-      ${recent.length ? `<ul class="items">${recent.slice(0, S.ui.allPrs ? 30 : 5).map(({ x, s }) => `<li class="item" data-act="lift" data-k="${esc(x.key)}" role="button" tabindex="0"><div class="nm">${esc(x.name)}<small>${esc(fmtDate(s.date, short))}</small></div><span class="chip good">${I.trophy}${esc(prText(s))}</span><span></span></li>`).join("")}</ul>
-        ${recent.length > 5 ? `<button class="link" data-act="allprs">${S.ui.allPrs ? "Show the latest 5" : `Show all ${Math.min(recent.length, 30)}`}</button>` : ""}`
+      ${recent.length ? `<ul class="items">${recent.slice(0, 15).map(({ x, s }) => `<li class="item" data-act="lift" data-k="${esc(x.key)}" role="button" tabindex="0"><div class="nm">${esc(x.name)}<small>${esc(fmtDate(s.date, short))}</small></div><span class="chip good">${I.trophy}${esc(prText(s))}</span><span></span></li>`).join("")}</ul>`
         : `<p class="muted">No PRs in the last 30 days yet. A lift shows up here the day you beat your best.</p>`}
     </section>
     <section class="card"><div class="card-h"><h2>Exercises</h2><small>${st.list.length} logged</small></div>
@@ -796,13 +788,7 @@
   }
 
   // ----- Body -----
-  // Body splits into three short views, like Train, instead of one long page.
-  function viewBody() {
-    const tabs = [["weight", "Weight"], ["checkin", "Check-in"], ["history", "History"]];
-    const sub = tabs.some(([k]) => k === S.ui.bodySub) ? S.ui.bodySub : "weight";
-    return `<div class="seg" role="group" aria-label="Body views">${tabs.map(([k, l]) => `<button data-act="bodysub" data-sub="${k}" aria-pressed="${sub === k}">${l}</button>`).join("")}</div>
-    ${sub === "checkin" ? checkinCard() : sub === "history" ? historyCard() + compareCard() : weightCard()}`;
-  }
+  function viewBody() { return weightCard() + checkinCard() + historyCard() + compareCard(); }
 
   function deltaLine(delta, label, downIsGood) {
     if (Math.abs(delta) < 0.05) return `<span class="t-d">steady ${label}</span>`;
@@ -854,9 +840,8 @@
     const hint = (f) => (earlier && earlier[f.k] != null ? "last " + fmt(earlier[f.k], 1) : f.v != null ? String(f.v) : "–");
     const est = navyBodyFat(num(m.belly), num(m.neck));
     return `<section class="card"><div class="card-h"><h2>Weekly check-in</h2><label class="row" for="m-date" style="font-size:13px;font-weight:600;color:var(--ink-2)">Date <input id="m-date" type="date" value="${d}" data-change="mdate" style="width:auto"></label></div>
-      <details class="howto"><summary>Sunday morning, before food, in inches. <span class="link">How to measure</span></summary>
-        <p class="muted">Tape snug, not tight: chest at the nipple line, belly at the navel, inner wear line where your waistband sits, bum at its widest, upper thigh just below the glute, lower thigh just above the knee, neck just below the Adam's apple, bicep flexed at its peak.</p></details>
-      <div class="grid3 meas">${MEAS.map((f) => {
+      <p class="muted">Sunday morning, before food, in inches. Tape snug, not tight: chest at the nipple line, belly at the navel, inner wear line where your waistband sits, bum at its widest, upper thigh just below the glute, lower thigh just above the knee, neck just below the Adam's apple, bicep flexed at its peak.</p>
+      <div class="grid3">${MEAS.map((f) => {
         const isBf = f.k === "bf", v = isBf && m.bfEst ? null : m[f.k];
         return `<label class="f${isBf ? " span-n" : ""}" for="m-${f.k}">${f.l}<div class="inp-u"><input id="m-${f.k}" type="number" inputmode="decimal" step="0.1" min="0" value="${v == null ? "" : v}" placeholder="${isBf ? (est == null ? "–" : "about " + fmt(est, 1)) : hint(f)}"${f.k === "belly" || f.k === "neck" ? ` data-input="meas"` : ""}><em>${f.u || "in"}</em></div></label>`;
       }).join("")}</div>
@@ -922,31 +907,21 @@
     steps14.forEach((d) => { if (foodsOf(d).length) { const x = totalsOf(d); kcalMap.set(d, x.kcal); protMap.set(d, x.p); } if (day(d).steps > 0) stepMap.set(d, day(d).steps); });
     const goalSteps = stepGoal();
     const tile = (l, v, u, d) => `<div class="tile"><span class="t-l">${l}</span><span class="t-v">${v}${u ? `<small> ${u}</small>` : ""}</span>${d || ""}</div>`;
-    // One chart at a time, switched in place, instead of four stacked charts.
-    const charts = {
-      weight: ["Weight", "Last 60 days", () => weightChart(60)],
-      kcal: ["Calories", "Last 14 days, logged days only", () => chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--accent)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })],
-      prot: ["Protein", "Last 14 days", () => chart("prot", { label: "Protein eaten per day", dates: steps14, unit: "g", zero: true, target: t.p, series: [{ name: "Protein", kind: "bar", color: "var(--c-p)", vals: protMap }], empty: "Log food and your daily protein appears here." })],
-      steps: ["Steps", "Last 14 days", () => chart("steps", { label: "Steps per day", dates: steps14, unit: "steps", zero: true, target: goalSteps, series: [{ name: "Steps", kind: "bar", color: "var(--c-c)", vals: stepMap }], empty: "Enter your steps on Today and they appear here." })],
-    };
-    const tc = charts[S.ui.trendChart] ? S.ui.trendChart : "weight";
     return `
-    <div class="tiles tight">
-      ${tile("Weight", avgW ? fmt(avgW, 1) : "–", "kg", avgW && prevW ? deltaLine(avgW - prevW, "a week", true) : `<span class="t-d">7-day avg</span>`)}
-      ${tile("Calories", avgN ? fmt(avgN.kcal) : "–", "", `<span class="t-d">of ${fmt(t.kcal)} a day</span>`)}
-      ${tile("Protein", avgN ? fmt(avgN.p) : "–", "g", `<span class="t-d ${avgN && avgN.p >= t.p * 0.9 ? "good" : ""}">of ${fmt(t.p)} g a day</span>`)}
-      ${tile("Steps", avgSteps ? fmt(avgSteps) : "–", "", `<span class="t-d">goal ${fmt(goalSteps)}</span>`)}
-      ${tile("This week", `${gymD}<small> gym</small>`, "", `<span class="t-d">${fmt(cardioMin)} min cardio</span>`)}
-      ${tile("Food logged", `${logged.length}<small>/7</small>`, "", `<span class="t-d">${logged.length >= 6 ? "solid tracking" : "days this week"}</span>`)}
+    <div class="tiles">
+      ${tile("Weight, 7-day avg", avgW ? fmt(avgW, 1) : "–", "kg", avgW && prevW ? deltaLine(avgW - prevW, "vs last week", true) : `<span class="t-d">weigh in daily</span>`)}
+      ${tile("Calories, 7-day avg", avgN ? fmt(avgN.kcal) : "–", "kcal", `<span class="t-d">target ${fmt(t.kcal)}</span>`)}
+      ${tile("Protein, 7-day avg", avgN ? fmt(avgN.p) : "–", "g", `<span class="t-d ${avgN && avgN.p >= t.p * 0.9 ? "good" : ""}">target ${fmt(t.p)} g</span>`)}
+      ${tile("Steps, 7-day avg", avgSteps ? fmt(avgSteps) : "–", "", `<span class="t-d">goal ${fmt(goalSteps)}</span>`)}
+      ${tile("Training this week", `${gymD}<small> gym</small> · ${fmt(cardioMin)}`, "min cardio", `<span class="t-d">since ${esc(fmtDate(sun, { weekday: "short", day: "numeric", month: "short" }))}</span>`)}
+      ${tile("Food logged", `${logged.length}<small> of 7</small>`, "days", `<span class="t-d">${logged.length >= 6 ? "solid tracking" : "log every day for clean numbers"}</span>`)}
     </div>
-    <small class="tiles-note">Weight, calories, protein and steps are 7-day averages.</small>
     <section class="card"><div class="card-h"><h2>Fat-loss rate</h2>${rate.cls ? `<span class="chip ${rate.cls}">${esc(rate.short)}</span>` : ""}</div><p>${esc(rate.msg)}</p></section>
-    <section class="card">
-      <div class="seg" role="group" aria-label="Chart">${Object.keys(charts).map((k) => `<button data-act="trendchart" data-c="${k}" aria-pressed="${k === tc}">${charts[k][0]}</button>`).join("")}</div>
-      <small>${esc(charts[tc][1])}</small>
-      ${charts[tc][2]()}
-    </section>
-    ${avgN ? microCard(avgN, `Average of ${logged.length} logged day${logged.length > 1 ? "s" : ""}`, "trends") : ""}
+    <section class="card"><div class="card-h"><h2>Weight</h2><small>Last 60 days</small></div>${weightChart(60)}</section>
+    <section class="card"><div class="card-h"><h2>Calories</h2><small>Last 14 days, logged days only</small></div>${chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--accent)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })}</section>
+    <section class="card"><div class="card-h"><h2>Protein</h2><small>Last 14 days</small></div>${chart("prot", { label: "Protein eaten per day", dates: steps14, unit: "g", zero: true, target: t.p, series: [{ name: "Protein", kind: "bar", color: "var(--c-p)", vals: protMap }], empty: "Log food and your daily protein appears here." })}</section>
+    <section class="card"><div class="card-h"><h2>Steps</h2><small>Last 14 days</small></div>${chart("steps", { label: "Steps per day", dates: steps14, unit: "steps", zero: true, target: goalSteps, series: [{ name: "Steps", kind: "bar", color: "var(--c-c)", vals: stepMap }], empty: "Enter your steps on Today and they appear here." })}</section>
+    ${avgN ? microCard(avgN, "Micronutrients", `Average of ${logged.length} logged day${logged.length > 1 ? "s" : ""}`) : ""}
     ${reviewCard()}`;
   }
 
@@ -1130,7 +1105,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 17; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 16; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1154,17 +1129,17 @@
     const tot = ok.reduce((a, it) => addN(a, scaleN(it.cands[it.fi].per100, voiceGrams(it) / 100)), zeroN());
     return `<div class="vlist">${items.map((it, i) => {
       const f = it.cands[it.fi];
-      const del = `<button class="icon-btn" data-act="v-del" data-i="${i}" aria-label="Remove ${esc(it.said)}">${I.close}</button>`;
-      if (!f) return `<div class="vrow miss"><div class="vrow-h"><span>Heard “${esc(it.said)}”</span>${del}</div><p class="err">Not in the food list. Fix the words above, or add it from Search.</p></div>`;
+      const head = `<div class="vrow-h"><span>Heard “${esc(it.said)}”</span><button class="icon-btn" data-act="v-del" data-i="${i}" aria-label="Remove ${esc(it.said)}">${I.close}</button></div>`;
+      if (!f) return `<div class="vrow miss">${head}<p class="err">Not in the food list. Fix the words above, or add it from Search.</p></div>`;
       const sLabel = /^[\d.,]+ g$/.test(f.serving.label) ? `${fmt(f.serving.g)} g serving` : f.serving.label.replace(/^1 /, "");
-      return `<div class="vrow">
-        <div class="vrow-h"><select data-input="v-food" data-i="${i}" aria-label="Food">${it.cands.map((c, k) => `<option value="${k}"${k === it.fi ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>${del}</div>
+      return `<div class="vrow">${head}
+        <select data-input="v-food" data-i="${i}" aria-label="Food">${it.cands.map((c, k) => `<option value="${k}"${k === it.fi ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
         <div class="grid3">
           <input type="number" inputmode="decimal" min="0" step="${it.unit === "g" ? 5 : 0.5}" value="${r1(it.qty)}" data-input="v-qty" data-i="${i}" aria-label="Amount">
           <select data-input="v-unit" data-i="${i}" aria-label="Unit"><option value="s"${it.unit === "s" ? " selected" : ""}>× ${esc(sLabel)}</option><option value="g"${it.unit === "g" ? " selected" : ""}>grams</option></select>
           <select data-input="v-meal" data-i="${i}" aria-label="Meal">${MEALS.map(([k, l]) => `<option value="${k}"${k === it.meal ? " selected" : ""}>${l}</option>`).join("")}</select>
         </div>
-        <small class="vn"><span id="v-n${i}">${voiceRowN(it)}</span> · heard “${esc(it.said)}”</small></div>`;
+        <span class="vn" id="v-n${i}">${voiceRowN(it)}</span></div>`;
     }).join("")}</div>
     <button class="btn primary wide" data-act="voice-add"${ok.length ? "" : " disabled"}>Add ${ok.length} item${ok.length === 1 ? "" : "s"} · ${fmt(tot.kcal)} kcal, ${fmt(tot.p)} g protein</button>`;
   }
@@ -1974,7 +1949,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
   }
 
   // ---------- actions ----------
-  function remember() { try { localStorage.setItem("beachbody.ui", JSON.stringify({ tab: S.ui.tab, trainSub: S.ui.trainSub, bodySub: S.ui.bodySub, trendChart: S.ui.trendChart })); } catch (e) { /* ignore */ } }
+  function remember() { try { localStorage.setItem("beachbody.ui", JSON.stringify({ tab: S.ui.tab, trainSub: S.ui.trainSub })); } catch (e) { /* ignore */ } }
   const val = (id) => { const el = $("#" + id); return el ? el.value : ""; };
 
   const ACT = {
@@ -2130,14 +2105,9 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     delcardio(el) { if (!armed(el)) return; patchDay(el.dataset.date, { cardio: { [el.dataset.id]: null } }); },
     guide() { openSheet({ type: "guide" }); },
     trainsub(el) { S.ui.trainSub = el.dataset.sub; remember(); render(); },
-    bodysub(el) { S.ui.bodySub = el.dataset.sub; remember(); render(); },
-    trendchart(el) { S.ui.trendChart = el.dataset.c; remember(); render(); },
-    mealtoggle(el) { const o = (S.ui.openMeals = S.ui.openMeals || {}), k = el.dataset.meal; o[k] = !o[k]; render(); },
-    microtoggle(el) { const o = (S.ui.microOpen = S.ui.microOpen || {}), k = el.dataset.id; o[k] = !o[k]; render(); },
-    allprs() { S.ui.allPrs = !S.ui.allPrs; render(); },
     trainweek(el) { const n = +el.dataset.n; S.ui.trainWeek = n === 0 ? 0 : S.ui.trainWeek + n; render(); },
     gotoday(el) { S.ui.date = el.dataset.date; S.ui.tab = "today"; remember(); render(); window.scrollTo(0, 0); },
-    bodydate(el) { S.ui.bodyDate = el.dataset.date; S.ui.bodySub = "checkin"; render(); window.scrollTo(0, 0); },
+    bodydate(el) { S.ui.bodyDate = el.dataset.date; render(); },
     hevy() { openSheet({ type: "hevy" }); },
     "hevy-parse"() {
       const sh = S.sheet;
@@ -2420,8 +2390,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       const u = JSON.parse(localStorage.getItem("beachbody.ui") || "{}");
       if (["today", "train", "body", "trends"].includes(u.tab)) S.ui.tab = u.tab;
       if (u.trainSub) S.ui.trainSub = u.trainSub;
-      if (u.bodySub) S.ui.bodySub = u.bodySub;
-      if (u.trendChart) S.ui.trendChart = u.trendChart;
     } catch (e) { /* ignore */ }
     const h = (location.hash || "").slice(1);
     if (["today", "train", "body", "trends"].includes(h)) S.ui.tab = h;
