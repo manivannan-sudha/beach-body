@@ -63,16 +63,15 @@
   const mealLabel = (k) => (MEALS.find((m) => m[0] === k) || [k, "Other"])[1];
   const CARDIO = [["run", "Run"], ["walk", "Walk"], ["cycle", "Indoor cycling"], ["swim", "Swim"], ["football", "Football"], ["other", "Other"]];
   const cardioLabel = (k) => (CARDIO.find((c) => c[0] === k) || [k, cap(String(k || "Cardio"))])[1];
-  // Weekly check-in spots, in inches. The numbers are the user's first check-in (19 Oct 2026).
+  // Weekly check-in spots, in inches. No numbers live in the code: the page is public, and each device keeps its own.
   const MEAS = [
-    { k: "chest", l: "Chest", v: 38 }, { k: "belly", l: "Belly (navel)", v: 36 }, { k: "iwline", l: "Inner wear line", s: "IW line", v: 35.5 },
-    { k: "bum", l: "Bum (widest)", v: 41 }, { k: "thighU", l: "Upper thigh", s: "Up thigh", v: 26 }, { k: "thighL", l: "Lower thigh", s: "Low thigh", v: 18 },
-    { k: "neck", l: "Neck", v: 16 }, { k: "bicep", l: "Bicep (flexed)", v: 13.8 }, { k: "bf", l: "Body fat", s: "Fat %", u: "%" },
+    { k: "chest", l: "Chest" }, { k: "belly", l: "Belly (navel)" }, { k: "iwline", l: "Inner wear line", s: "IW line" },
+    { k: "bum", l: "Bum (widest)" }, { k: "thighU", l: "Upper thigh", s: "Up thigh" }, { k: "thighL", l: "Lower thigh", s: "Low thigh" },
+    { k: "neck", l: "Neck" }, { k: "bicep", l: "Bicep (flexed)" }, { k: "bf", l: "Body fat", s: "Fat %", u: "%" },
   ];
-  const FIRST_CHECKIN = "2026-10-19";
   const POSES = ["front", "side", "back"];
-  // Starting numbers the user gave on 18 Oct 2026: 80 kg, 177 cm, 2,200 kcal. Settings overrides them.
-  const DEFAULT_PROFILE = { name: "", sex: "male", age: 24, heightCm: 177, weightKg: 80, goalKg: null, activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: { kcal: 2200 } };
+  // Only general defaults: age, height, weight and calorie target come from Settings on each device.
+  const DEFAULT_PROFILE = { name: "", sex: "male", age: null, heightCm: null, weightKg: null, goalKg: null, activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: {} };
 
   const svg = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const I = {
@@ -836,14 +835,12 @@
   function checkinCard() {
     const d = S.ui.bodyDate;
     const m = S.col.measures[d] || {};
-    const earlier = Object.values(S.col.measures).filter((x) => x && x.date < d).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-    const hint = (f) => (earlier && earlier[f.k] != null ? "last " + fmt(earlier[f.k], 1) : f.v != null ? String(f.v) : "–");
     const est = navyBodyFat(num(m.belly), num(m.neck));
     return `<section class="card"><div class="card-h"><h2>Weekly check-in</h2><label class="row" for="m-date" style="font-size:13px;font-weight:600;color:var(--ink-2)">Date <input id="m-date" type="date" value="${d}" data-change="mdate" style="width:auto"></label></div>
       <p class="muted">Sunday morning, before food, in inches. Tape snug, not tight: chest at the nipple line, belly at the navel, inner wear line where your waistband sits, bum at its widest, upper thigh just below the glute, lower thigh just above the knee, neck just below the Adam's apple, bicep flexed at its peak.</p>
       <div class="grid3">${MEAS.map((f) => {
         const isBf = f.k === "bf", v = isBf && m.bfEst ? null : m[f.k];
-        return `<label class="f${isBf ? " span-n" : ""}" for="m-${f.k}">${f.l}<div class="inp-u"><input id="m-${f.k}" type="number" inputmode="decimal" step="0.1" min="0" value="${v == null ? "" : v}" placeholder="${isBf ? (est == null ? "–" : "about " + fmt(est, 1)) : hint(f)}"${f.k === "belly" || f.k === "neck" ? ` data-input="meas"` : ""}><em>${f.u || "in"}</em></div></label>`;
+        return `<label class="f${isBf ? " span-n" : ""}" for="m-${f.k}">${f.l}<div class="inp-u"><input id="m-${f.k}" type="number" inputmode="decimal" step="0.1" min="0" value="${v == null ? "" : v}" placeholder="${isBf && est != null ? "about " + fmt(est, 1) : "–"}"${f.k === "belly" || f.k === "neck" ? ` data-input="meas"` : ""}><em>${f.u || "in"}</em></div></label>`;
       }).join("")}</div>
       <small id="m-bf-note">${bfNote(est)}</small>
       <div class="row end"><button class="btn primary" data-act="savemeasure">Save check-in</button></div>
@@ -1105,7 +1102,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 16; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 18; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -2370,20 +2367,21 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     started = true;
     render();
     lastW = ($("#view") && $("#view").clientWidth) || 0;
-    Store.init().then(seedFirstCheckin);
+    Store.init().then(dropCopiedCheckin);
   }
-  // Saves the user's first check-in (the MEAS numbers) once per device; if it's deleted later, it stays deleted.
-  async function seedFirstCheckin() {
-    if (Store.mode !== "device" || S.meta.firstCheckin) return;
-    const m = S.col.measures[FIRST_CHECKIN] || {};
-    if (!MEAS.some((f) => m[f.k] != null)) {
-      const doc = { date: FIRST_CHECKIN };
-      MEAS.forEach((f) => { if (f.v != null) doc[f.k] = f.v; });
-      const bf = navyBodyFat(doc.belly, doc.neck);
-      if (bf != null) Object.assign(doc, { bf, bfEst: true });
-      await Store.patch("measures", FIRST_CHECKIN, doc);
-    }
-    await Store.setMeta("firstCheckin", FIRST_CHECKIN);
+  // Earlier versions copied one check-in onto every device that opened the app (marked by the "firstCheckin"
+  // meta key). On a device where nothing else was ever logged, that copy isn't anyone's data: remove it, once.
+  // A device with its own logs keeps it, since there it's the real first check-in.
+  async function dropCopiedCheckin() {
+    const d = S.meta.firstCheckin;
+    if (Store.mode !== "device" || !d) return;
+    const own = Object.values(S.col.days).some((x) => x && Object.keys(x).some((k) => k !== "date"))
+      || Object.keys(S.col.workouts).length > 0
+      || Object.keys(S.col.measures).some((k) => k !== d)
+      || !!S.col.config.profile;
+    const m = S.col.measures[d];
+    if (!own && m && !(m.photos && Object.keys(m.photos).length)) await Store.del("measures", d);
+    await Store.setMeta("firstCheckin", null);
   }
   async function boot() {
     try {
