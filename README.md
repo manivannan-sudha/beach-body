@@ -8,6 +8,7 @@ A passcode keeps other people out of the app: each device asks for it once. `acc
 
 ## Features
 
+- **Dishes:** in Add food, tap Dish, add ingredients with grams or ml, set servings, and save. It lands in My Foods as "1 serving", so logging one serving adds that share of the nutrition.
 - **Food:** instant, offline search across a built-in list of South Indian and other Indian foods, raw proteins, fruit, juices, nuts, protein powders and air fryer dishes, plus your saved foods, saved meals and recent items. Each food has one entry, and Claude's estimates reuse it. South Indian dishes are computed from standard home recipes (ingredient grams, oil absorbed when fried, cooked weight) using IFCT 2017 and USDA ingredient values, so values are per 100 g as eaten. Macros plus 12 micronutrients per day.
 - **Claude estimates (optional):** uses Claude Haiku 5.5. For a dish that isn't in the database, photograph it or describe it and Claude estimates the nutrition. Every estimated item is saved so it's an instant search next time. Uses your own Anthropic API key, kept on your device and sent only to `api.anthropic.com`.
 - **Voice logging:** say "dinner chicken breast 100 grams, 1 chapati, snacks 1 black coffee" and the phone splits it into meals, foods and amounts from the food list (no AI), for a quick check before adding.

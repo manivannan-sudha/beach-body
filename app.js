@@ -1204,8 +1204,46 @@
     sh.recKill = setTimeout(() => { if (sh.rec === rec) voiceKill(sh); }, 800);
     if (S.sheet === sh) { grabFoodInputs(sh); renderSheet(); }
   }
+  // ----- dish builder: ingredients + servings -> one My Foods entry whose serving is 1 portion -----
+  const dishDens = (i) => (i.unit === "ml" ? (/oil|ghee|butter/i.test(i.name) ? 0.92 : 1) : 1);
+  const dishG = (i) => (Number(i.amt) || 0) * dishDens(i);
+  function dishCalc(d) {
+    const tot = zeroN(); let w = 0;
+    d.ings.forEach((i) => { addN(tot, scaleN(i.per100, dishG(i) / 100)); w += dishG(i); });
+    const cooked = num(d.cooked) > 0 ? num(d.cooked) : w;
+    const sv = num(d.servings) > 0 ? num(d.servings) : 1;
+    return { tot, w, cooked, sv, per: scaleN(tot, 1 / sv) };
+  }
+  function dishSummary(d) {
+    const c = dishCalc(d);
+    if (!d.ings.length) return `<p class="empty">Search above and tap ingredients to add them.</p>`;
+    return `<small>Whole dish ${fmt(c.tot.kcal)} kcal · ${fmt(c.tot.p, 1)} g protein · ${fmt(c.cooked)} g cooked</small><span class="eyebrow">Per serving (1 of ${fmt(c.sv, 1)} · ${fmt(c.cooked / c.sv)} g)</span>${previewN(c.per)}`;
+  }
+  function dishPanel(sh) {
+    const d = sh.dish || (sh.dish = { name: "", servings: "3", cooked: "", ings: [], q: "" });
+    const res = searchFoods(d.q || "");
+    if (res) sh.opts = Object.fromEntries(res.map((f) => [f.id, f]));
+    return `<label class="f" for="d-name">Dish name<input id="d-name" type="text" data-input="dish-field" data-k="name" value="${esc(d.name)}" placeholder="e.g. Paneer maida dessert"></label>
+      <input id="d-q" type="search" data-input="dish-search" placeholder="Search an ingredient to add…" value="${esc(d.q || "")}" aria-label="Search ingredient" autocomplete="off">
+      <div id="d-results">${res ? (res.length ? `<ul class="flist">${res.slice(0, 6).map((f) => `<li class="fopt" data-act="dish-add" data-fid="${esc(f.id)}" role="button" tabindex="0"><div class="nm">${esc(f.name)}</div><div class="k">${fmt(f.per100.kcal)}<small> /100g</small></div></li>`).join("")}</ul>` : `<p class="empty">No match.</p>`) : ""}</div>
+      ${d.ings.map((i, k) => `<div class="res-bot"><span>${esc(i.name)}</span><div class="inp-u"><input type="number" inputmode="decimal" min="0" data-input="dish-ing" data-i="${k}" value="${i.amt}" aria-label="Amount of ${esc(i.name)}"><select data-input="dish-unit" data-i="${k}" aria-label="Unit"><option value="g"${i.unit === "g" ? " selected" : ""}>g</option><option value="ml"${i.unit === "ml" ? " selected" : ""}>ml</option></select></div><button class="icon-btn" data-act="dish-del" data-i="${k}" aria-label="Remove ${esc(i.name)}">${I.close}</button></div>`).join("")}
+      <div class="grid2">
+        <label class="f" for="d-serv">Servings<input id="d-serv" type="number" inputmode="decimal" min="1" step="1" data-input="dish-field" data-k="servings" value="${esc(d.servings)}"></label>
+        <label class="f" for="d-cooked">Cooked weight (optional)<div class="inp-u"><input id="d-cooked" type="number" inputmode="decimal" min="0" data-input="dish-field" data-k="cooked" value="${esc(d.cooked)}" placeholder="sum of ingredients"><em>g</em></div></label>
+      </div>
+      <div id="d-sum">${dishSummary(d)}</div>
+      <div class="row end"><button class="btn" data-act="dish-save">Save dish</button><button class="btn primary" data-act="dish-save" data-add="1">Save + add 1 serving</button></div>`;
+  }
+  function saveDish(d) {
+    const c = dishCalc(d), name = d.name.trim().slice(0, 80);
+    const mf = myFoods();
+    const id = Object.keys(mf).find((k) => mf[k] && String(mf[k].name).toLowerCase() === name.toLowerCase()) || uid();
+    const sg = c.cooked / c.sv;
+    Store.patch("config", "myfoods", { items: { [id]: { name, per100: roundN(scaleN(c.tot, 100 / c.cooked)), serving: { label: "1 serving", g: r1(sg) }, dish: { servings: c.sv, cooked: r1(c.cooked), ings: d.ings.map((i) => ({ name: i.name, amt: i.amt, unit: i.unit })) }, t: Date.now() } } });
+    return { c, sg };
+  }
   function sheetFood(sh) {
-    const modes = [["search", "Search"], ["voice", "Voice"], ["photo", "Photo"], ["text", "Describe"], ["manual", "Manual"]];
+    const modes = [["search", "Search"], ["voice", "Voice"], ["photo", "Photo"], ["text", "Describe"], ["manual", "Manual"], ["dish", "Dish"]];
     const aiOff = !aiOn();
     let body = "";
     if (sh.results) body = resultsEditor(sh);
@@ -1234,6 +1272,8 @@
       }
       if (sh.busy) body += `<div class="busy"><span class="spinner"></span><span>Claude is working out your plate. Every item gets saved, so next time it's an instant search.</span><button class="btn small" data-act="food-stop">Stop</button></div>`;
       if (sh.error) body += `<p class="err">${esc(sh.error)}</p>`;
+    } else if (sh.mode === "dish") {
+      body = dishPanel(sh);
     } else if (sh.mode === "search") {
       body = `<input id="f-q" type="search" data-input="food-search" placeholder="Search idli, dosa, vada, sambar, chicken…" value="${esc(sh.query || "")}" aria-label="Search foods" autocomplete="off">
         <div id="f-results">${foodOptions(sh)}</div>`;
@@ -2071,6 +2111,22 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       renderSheet();
       setTimeout(() => { const q = $("#p-qty"); if (q) q.select(); }, 30);
     },
+    "dish-add"(el) {
+      const f = S.sheet.opts && S.sheet.opts[el.dataset.fid], d = S.sheet.dish;
+      if (!f || !d) return;
+      d.ings.push({ name: f.name, per100: f.per100, amt: 100, unit: "g" }); d.q = "";
+      renderSheet();
+    },
+    "dish-del"(el) { S.sheet.dish.ings.splice(+el.dataset.i, 1); renderSheet(); },
+    "dish-save"(el) {
+      const d = S.sheet.dish;
+      if (!d.name.trim()) { toast("Name the dish"); return; }
+      if (!d.ings.some((i) => dishG(i) > 0)) { toast("Add ingredients with amounts"); return; }
+      const { c, sg } = saveDish(d);
+      if (el.dataset.add) addEntries(S.sheet.date, S.sheet.meal, [{ name: d.name.trim(), g: sg, n: c.per, src: "mine" }]);
+      else toast("Saved to My Foods");
+      closeSheet();
+    },
     "pick-back"() { S.sheet.pick = null; renderSheet(); },
     "pick-add"() {
       const sh = S.sheet, g = pickGrams(sh), f = sh.pick.f;
@@ -2225,6 +2281,15 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if (bf) bf.placeholder = est == null ? "–" : "about " + fmt(est, 1);
       if (note) note.textContent = bfNote(est);
     },
+    "dish-search"(el) {
+      const d = S.sheet.dish; d.q = el.value;
+      const res = searchFoods(d.q || ""); S.sheet.opts = res ? Object.fromEntries(res.map((f) => [f.id, f])) : {};
+      const box = $("#d-results");
+      if (box) box.innerHTML = res ? (res.length ? `<ul class="flist">${res.slice(0, 6).map((f) => `<li class="fopt" data-act="dish-add" data-fid="${esc(f.id)}" role="button" tabindex="0"><div class="nm">${esc(f.name)}</div><div class="k">${fmt(f.per100.kcal)}<small> /100g</small></div></li>`).join("")}</ul>` : `<p class="empty">No match.</p>`) : "";
+    },
+    "dish-field"(el) { S.sheet.dish[el.dataset.k] = el.value; const b = $("#d-sum"); if (b) b.innerHTML = dishSummary(S.sheet.dish); },
+    "dish-ing"(el) { S.sheet.dish.ings[+el.dataset.i].amt = num(el.value) || 0; const b = $("#d-sum"); if (b) b.innerHTML = dishSummary(S.sheet.dish); },
+    "dish-unit"(el) { S.sheet.dish.ings[+el.dataset.i].unit = el.value; const b = $("#d-sum"); if (b) b.innerHTML = dishSummary(S.sheet.dish); },
     "food-search"(el) { S.sheet.query = el.value; const box = $("#f-results"); if (box) box.innerHTML = foodOptions(S.sheet); },
     "voice-text"(el) { S.sheet.vtext = el.value; voiceReparse(S.sheet); },
     "v-food"(el) { const it = S.sheet.vitems[+el.dataset.i]; it.fi = +el.value; $("#v-items").innerHTML = voiceList(S.sheet); },
