@@ -260,6 +260,7 @@ window.FOOD_ROWS = [
 
   // Fruit
   ["Banana", "1 medium", 110, 89, 1.1, 23, 0.3, 2.6, 12, 0.1, 1, 358, 5, 0.3, 27, 0.15, 8.7, 0, 0, "kela vazhaipazham pazham"],
+  ["Red banana", "1 medium", 100, 90, 1.1, 22.5, 0.3, 2.6, 12.5, 0.1, 1, 400, 6, 0.3, 28, 0.15, 9.5, 0, 0, "sevvazhai chevvazhai red kela chenkadali"],
   ["Apple", "1 medium", 180, 52, 0.3, 14, 0.2, 2.4, 10, 0, 1, 107, 6, 0.1, 5, 0, 4.6, 0, 0, "seb"],
   ["Papaya", "1 bowl", 150, 43, 0.5, 11, 0.3, 1.7, 8, 0.1, 8, 182, 20, 0.25, 21, 0.1, 61, 0, 0, "papita"],
   ["Orange", "1 orange", 130, 47, 0.9, 12, 0.1, 2.4, 9, 0, 0, 181, 40, 0.1, 10, 0.1, 53, 0, 0, "santra"],
@@ -296,6 +297,7 @@ window.FOOD_ROWS = [
   ["Jaggery", "1 tbsp", 15, 383, 0.4, 98, 0.1, 0, 85, 0, 30, 1050, 80, 2.6, 70, 0.2, 0, 0, 0, "vellam gur bellam bella karupatti"],
   ["Honey", "1 tsp", 7, 304, 0.3, 82.4, 0, 0.2, 82.1, 0, 4, 52, 6, 0.42, 2, 0.22, 0.5, 0, 0, "then madhu shahad"],
   ["Gulab jamun", "1 piece", 50, 320, 4, 50, 12, 0.5, 40, 6, 80, 80, 70, 0.6, 10, 0.3, 0, 0.1, 0, "mithai sweet"],
+  ["Sweet treat (general)", "1 piece", 40, 400, 4.5, 58, 16, 1, 40, 7, 60, 100, 60, 0.6, 12, 0.4, 0, 0.1, 0, "mithai sweet dessert indian sweet treat cake pastry chocolate"],
   ["Jalebi", "2 pieces", 50, 410, 3, 60, 18, 0.5, 45, 8, 20, 30, 10, 0.8, 8, 0.2, 0, 0, 0, ""],
   ["Ice cream", "1 scoop", 66, 207, 3.5, 23.6, 11, 0.7, 21.2, 6.8, 80, 199, 128, 0.09, 14, 0.69, 0.6, 0.39, 0.2, "icecream vanilla chocolate strawberry butterscotch frozen dessert cup cone amul kwality walls"],
   ["Kheer", "1 bowl", 150, 140, 3.8, 20, 4.5, 0.2, 14, 2.8, 50, 150, 120, 0.2, 13, 0.4, 0.5, 0.3, 0, "rice pudding payasam paal payasam"],
