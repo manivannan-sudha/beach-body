@@ -1069,7 +1069,7 @@
     if (sh.type === "food") grabFoodInputs(sh);
     const html = sh.type === "food" ? sheetFood(sh) : sh.type === "entry" ? sheetEntry(sh) : sh.type === "cardio" ? sheetCardio(sh)
       : sh.type === "guide" ? sheetGuide() : sh.type === "hevy" ? sheetHevy(sh) : sh.type === "settings" ? sheetSettings(sh)
-      : sh.type === "savemeal" ? sheetSaveMeal(sh) : sh.type === "lift" ? sheetLift(sh) : "";
+      : sh.type === "savemeal" ? sheetSaveMeal(sh) : sh.type === "editfood" ? sheetEditFood(sh) : sh.type === "editmeal" ? sheetEditMeal(sh) : sh.type === "lift" ? sheetLift(sh) : "";
     $("#sheet-panel").innerHTML = html;
     if (sh.type === "lift") bindCharts($("#sheet-panel"));
   }
@@ -1247,9 +1247,9 @@
   function saveDish(d) {
     const c = dishCalc(d), name = d.name.trim().slice(0, 80);
     const mf = myFoods();
-    const id = Object.keys(mf).find((k) => mf[k] && String(mf[k].name).toLowerCase() === name.toLowerCase()) || uid();
+    const id = (d.editId && mf[d.editId] ? d.editId : null) || Object.keys(mf).find((k) => mf[k] && String(mf[k].name).toLowerCase() === name.toLowerCase()) || uid();
     const sg = c.cooked / c.sv;
-    Store.patch("config", "myfoods", { items: { [id]: { name, per100: roundN(scaleN(c.tot, 100 / c.cooked)), serving: { label: "1 serving", g: r1(sg) }, dish: { servings: c.sv, cooked: r1(c.cooked), ings: d.ings.map((i) => ({ name: i.name, amt: i.amt, unit: i.unit })) }, t: Date.now() } } });
+    Store.patch("config", "myfoods", { items: { [id]: { name, per100: roundN(scaleN(c.tot, 100 / c.cooked)), serving: { label: "1 serving", g: r1(sg) }, dish: { servings: c.sv, cooked: r1(c.cooked), ings: d.ings.map((i) => ({ name: i.name, amt: i.amt, unit: i.unit, per100: roundN(i.per100) })) }, t: Date.now() } } });
     return { c, sg };
   }
   function sheetFood(sh) {
@@ -1300,9 +1300,9 @@
         <label class="chk"><input id="mn-save" type="checkbox"> Save to My Foods for next time</label>
         <button class="btn primary wide" data-act="manual-add">Add to ${mealLabel(sh.meal)}</button>`;
     }
-    return `${head("Add food")}
+    return `${head(sh.dish && sh.dish.editId ? "Edit dish" : "Add food")}
       <div class="chips" role="group" aria-label="Meal">${MEALS.map(([k, l]) => `<button class="chip" data-act="food-meal" data-meal="${k}" aria-pressed="${sh.meal === k}">${l}</button>`).join("")}</div>
-      ${sh.results || sh.pick ? "" : `<div class="seg" role="group" aria-label="How to add">${modes.map(([k, l]) => `<button data-act="food-mode" data-mode="${k}" aria-pressed="${sh.mode === k}">${l}</button>`).join("")}</div>`}
+      ${sh.results || sh.pick || (sh.dish && sh.dish.editId) ? "" : `<div class="seg" role="group" aria-label="How to add">${modes.map(([k, l]) => `<button data-act="food-mode" data-mode="${k}" aria-pressed="${sh.mode === k}">${l}</button>`).join("")}</div>`}
       ${body}`;
   }
 
@@ -1523,7 +1523,7 @@
         <label class="f" for="p-unit">Unit<select id="p-unit" data-input="pick">${sLabel ? `<option value="s"${sh.pick.unit === "s" ? " selected" : ""}>${esc(sLabel.replace(/^1 /, ""))} (${fmt(f.serving.g)} g)</option>` : ""}<option value="g"${sh.pick.unit === "g" ? " selected" : ""}>grams</option></select></label>
       </div>
       <div id="p-prev">${previewN(scaleN(f.per100, pickGrams(sh) / 100))}</div>
-      <div class="row end"><button class="btn" data-act="pick-back">Back</button><button class="btn primary" data-act="pick-add">Add to ${mealLabel(sh.meal)}</button></div></div>`;
+      <div class="row end"><button class="btn" data-act="pick-back">Back</button>${f.mine ? `<button class="btn" data-act="food-edit" data-id="${esc(f.id.slice(2))}">Edit</button>` : ""}<button class="btn primary" data-act="pick-add">Add to ${mealLabel(sh.meal)}</button></div></div>`;
   }
 
   function resNums(r) { const n = scaleN(r.n0, r.g / r.g0); return `<b>${fmt(n.kcal)}</b> kcal · ${fmt(n.p, 1)} P · ${fmt(n.c, 1)} C · ${fmt(n.f, 1)} F`; }
@@ -1740,6 +1740,38 @@
     return { title: String(j.title || "Workout").slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(j.date || "") ? j.date : null, durationMin: num(j.durationMin) || null, url: j.url || null, exercises };
   }
 
+  // ----- edit saved food / meal -----
+  function sheetEditFood(sh) {
+    const f = myFoods()[sh.id];
+    if (!f) return head("Edit food") + `<p class="empty">This food was removed.</p>`;
+    const n = f.per100 || zeroN(), sg = f.serving && f.serving.g || 100;
+    const fld = (id, l, v, u, step) => `<label class="f" for="${id}">${l}<div class="inp-u"><input id="${id}" type="number" inputmode="decimal" min="0" step="${step || 0.1}" value="${r1(v)}"><em>${u}</em></div></label>`;
+    return `${head("Edit food")}
+      <label class="f" for="ef-name">Name<input id="ef-name" type="text" maxlength="80" value="${esc(f.name)}"></label>
+      <p class="muted">Nutrition per 100 g${f.serving && !/^[\d.,]+ g$/.test(f.serving.label) ? ` · serving: ${esc(f.serving.label)}` : ""}</p>
+      <div class="grid3">${fld("ef-kcal", "Calories", n.kcal, "kcal", 1)}${fld("ef-p", "Protein", n.p, "g")}${fld("ef-c", "Carbs", n.c, "g")}${fld("ef-f", "Fat", n.f, "g")}${fld("ef-fib", "Fiber", n.fib, "g")}${fld("ef-g", "Serving", sg, "g", 1)}</div>
+      <div class="row end"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="editfood-save">Save changes</button></div>`;
+  }
+  function sheetEditMeal(sh) {
+    const m = sh.meal;
+    const k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0), pr = m.items.reduce((a, e) => a + (Number(e.n && e.n.p) || 0), 0);
+    return `${head("Edit meal")}
+      <label class="f" for="em-name">Name<input id="em-name" type="text" maxlength="60" data-input="em-name" value="${esc(m.name)}"></label>
+      ${m.items.map((e, i) => `<div class="res-bot"><span>${esc(e.name)}</span><div class="inp-u"><input type="number" inputmode="decimal" min="0" data-input="em-g" data-i="${i}" value="${r1(e.g)}" aria-label="Grams of ${esc(e.name)}"><em>g</em></div><button class="icon-btn" data-act="em-del" data-i="${i}" aria-label="Remove ${esc(e.name)}">${I.close}</button></div>`).join("")}
+      <div id="em-sum"><small>${fmt(k)} kcal · ${fmt(pr, 1)} g protein</small></div>
+      <div class="row end"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="editmeal-save">Save changes</button></div>`;
+  }
+  function openDishEdit(id) {
+    const f = myFoods()[id];
+    if (!f) return;
+    if (!f.dish) { openSheet({ type: "editfood", id }); return; }
+    const ings = f.dish.ings.map((i) => {
+      let per100 = i.per100;
+      if (!per100) { const r = searchFoods(i.name); per100 = r && r[0] ? r[0].per100 : zeroN(); }
+      return { name: i.name, amt: i.amt, unit: i.unit || "g", per100 };
+    });
+    openSheet({ type: "food", mode: "dish", meal: guessMeal(), date: S.ui.date, dish: { name: f.name, servings: String(f.dish.servings), cooked: String(f.dish.cooked), ings, q: "", editId: id } });
+  }
   // ----- save-meal sheet -----
   function sheetSaveMeal(sh) {
     const items = foodsOf(sh.date).filter((e) => (e.meal || "other") === sh.meal);
@@ -1807,7 +1839,8 @@
       <hr class="sep">
       <h3>Food database</h3>
       <p class="muted">Built in: South Indian tiffin, rice, curries, chutneys, snacks and sweets, common North Indian and chicken dishes, fruit and juices, nuts and seeds, fast food, air fryer dishes, and plant and yeast protein powders. Dishes are per 100 g as eaten (cooked weight), worked out from standard home recipes with IFCT 2017 and USDA ingredient values. Raw chicken, paneer, soya chunks and oats are per 100 g as bought. When Claude estimates something already in the list, it uses the list's values; anything new is saved to My foods.</p>
-      ${smIds.length ? `<h3>Saved meals</h3><ul class="items">${smIds.map((id) => { const m = sm[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0); return `<li class="item" style="cursor:default"><div class="nm">${esc(m.name)}<small>${m.items.length} item${m.items.length === 1 ? "" : "s"} · ${fmt(k)} kcal</small></div><span></span><button class="icon-btn" data-act="delsaved" data-id="${esc(id)}" aria-label="Delete ${esc(m.name)}">${I.trash}</button></li>`; }).join("")}</ul>` : ""}
+      ${myFoodList().length ? `<h3>My foods and dishes</h3><ul class="items">${myFoodList().sort((a, b) => b.t - a.t).map((f) => `<li class="item" style="cursor:default"><div class="nm">${esc(f.name)}<small>${esc(f.serving.label)} · ${fmt((f.per100.kcal * f.serving.g) / 100)} kcal${myFoods()[f.id.slice(2)].dish ? " · dish" : ""}</small></div><button class="btn small" data-act="editmine" data-id="${esc(f.id.slice(2))}">Edit</button><button class="icon-btn" data-act="delmine" data-id="${esc(f.id.slice(2))}" aria-label="Delete ${esc(f.name)}">${I.trash}</button></li>`).join("")}</ul>` : ""}
+      ${smIds.length ? `<h3>Saved meals</h3><ul class="items">${smIds.map((id) => { const m = sm[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0); return `<li class="item" style="cursor:default"><div class="nm">${esc(m.name)}<small>${m.items.length} item${m.items.length === 1 ? "" : "s"} · ${fmt(k)} kcal</small></div><button class="btn small" data-act="editsaved" data-id="${esc(id)}">Edit</button><button class="icon-btn" data-act="delsaved" data-id="${esc(id)}" aria-label="Delete ${esc(m.name)}">${I.trash}</button></li>`; }).join("")}</ul>` : ""}
 
       <hr class="sep">
       <h3>Install it on your phone</h3>
@@ -2136,6 +2169,31 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       m.items.forEach((e) => { const g = Number(e.g) > 0 ? Number(e.g) : 100; d.ings.push({ name: e.name, per100: scaleN(e.n, 100 / g), amt: r1(g), unit: "g" }); });
       renderSheet();
     },
+    editmine(el) { openDishEdit(el.dataset.id); },
+    "food-edit"(el) { openDishEdit(el.dataset.id); },
+    delmine(el) { if (!armed(el)) return; Store.patch("config", "myfoods", { items: { [el.dataset.id]: null } }).then(() => renderSheet()); },
+    editsaved(el) {
+      const m = savedMeals()[el.dataset.id];
+      if (!m) return;
+      openSheet({ type: "editmeal", id: el.dataset.id, meal: { name: m.name, meal: m.meal, items: m.items.map((e) => ({ name: e.name, g: Number(e.g) > 0 ? Number(e.g) : 100, g0: Number(e.g) > 0 ? Number(e.g) : 100, n: e.n, src: e.src })) } });
+    },
+    "em-del"(el) { S.sheet.meal.items.splice(+el.dataset.i, 1); renderSheet(); },
+    "editmeal-save"() {
+      const sh = S.sheet, m = sh.meal;
+      if (!m.items.length) { toast("A meal needs at least one item"); return; }
+      const old = savedMeals()[sh.id] || {};
+      Store.patch("config", "meals", { items: { [sh.id]: { name: (m.name || "").trim().slice(0, 60) || old.name || "Meal", meal: m.meal, items: m.items.map((e) => ({ name: e.name, g: r1(e.g), n: roundN(scaleN(e.n, e.g0 > 0 ? e.g / e.g0 : 1)), src: e.src || "db" })), t: old.t || Date.now() } } });
+      closeSheet(); toast("Meal updated");
+    },
+    "editfood-save"() {
+      const sh = S.sheet, f = myFoods()[sh.id];
+      if (!f) { closeSheet(); return; }
+      const name = val("ef-name").trim().slice(0, 80) || f.name, g = num(val("ef-g")) || (f.serving && f.serving.g) || 100;
+      const n = Object.assign({}, f.per100, { kcal: num(val("ef-kcal")) || 0, p: num(val("ef-p")) || 0, c: num(val("ef-c")) || 0, f: num(val("ef-f")) || 0, fib: num(val("ef-fib")) || 0 });
+      const grams = f.serving && /^[\d.,]+ g$/.test(f.serving.label);
+      Store.patch("config", "myfoods", { items: { [sh.id]: Object.assign({}, f, { name, per100: roundN(n), serving: { label: grams ? fmt(g) + " g" : f.serving.label, g: r1(g) } }) } });
+      closeSheet(); toast("Food updated");
+    },
     "dish-del"(el) { S.sheet.dish.ings.splice(+el.dataset.i, 1); renderSheet(); },
     "dish-save"(el) {
       const d = S.sheet.dish;
@@ -2300,6 +2358,8 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if (bf) bf.placeholder = est == null ? "–" : "about " + fmt(est, 1);
       if (note) note.textContent = bfNote(est);
     },
+    "em-name"(el) { S.sheet.meal.name = el.value; },
+    "em-g"(el) { const e = S.sheet.meal.items[+el.dataset.i]; e.g = num(el.value) || 0; const b = $("#em-sum"); if (b) { const it = S.sheet.meal.items, k = it.reduce((a, x) => a + (Number(x.n && x.n.kcal) || 0) * (x.g0 > 0 ? x.g / x.g0 : 1), 0), pr = it.reduce((a, x) => a + (Number(x.n && x.n.p) || 0) * (x.g0 > 0 ? x.g / x.g0 : 1), 0); b.innerHTML = `<small>${fmt(k)} kcal · ${fmt(pr, 1)} g protein</small>`; } },
     "dish-search"(el) {
       const d = S.sheet.dish; d.q = el.value;
       const res = searchFoods(d.q || ""); S.sheet.opts = res ? Object.fromEntries(res.map((f) => [f.id, f])) : {};
