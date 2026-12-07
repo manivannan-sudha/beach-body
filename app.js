@@ -1752,12 +1752,20 @@
       <div class="grid3">${fld("ef-kcal", "Calories", n.kcal, "kcal", 1)}${fld("ef-p", "Protein", n.p, "g")}${fld("ef-c", "Carbs", n.c, "g")}${fld("ef-f", "Fat", n.f, "g")}${fld("ef-fib", "Fiber", n.fib, "g")}${fld("ef-g", "Serving", sg, "g", 1)}</div>
       <div class="row end"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="editfood-save">Save changes</button></div>`;
   }
+  function emResults(sh) {
+    const res = sh.q ? searchFoods(sh.q) : null;
+    sh.opts = res ? Object.fromEntries(res.map((f) => [f.id, f])) : {};
+    if (!res) return "";
+    return res.length ? `<ul class="flist">${res.slice(0, 6).map((f) => `<li class="fopt" data-act="em-add" data-fid="${esc(f.id)}" role="button" tabindex="0"><div class="nm">${esc(f.name)}<small>${esc(f.serving.label)}</small></div><div class="k">${fmt((f.per100.kcal * f.serving.g) / 100)}<small> kcal</small></div></li>`).join("")}</ul>` : `<p class="empty">No match.</p>`;
+  }
   function sheetEditMeal(sh) {
     const m = sh.meal;
     const k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0), pr = m.items.reduce((a, e) => a + (Number(e.n && e.n.p) || 0), 0);
     return `${head("Edit meal")}
       <label class="f" for="em-name">Name<input id="em-name" type="text" maxlength="60" data-input="em-name" value="${esc(m.name)}"></label>
       ${m.items.map((e, i) => `<div class="res-bot"><span>${esc(e.name)}</span><div class="inp-u"><input type="number" inputmode="decimal" min="0" data-input="em-g" data-i="${i}" value="${r1(e.g)}" aria-label="Grams of ${esc(e.name)}"><em>g</em></div><button class="icon-btn" data-act="em-del" data-i="${i}" aria-label="Remove ${esc(e.name)}">${I.close}</button></div>`).join("")}
+      <input id="em-q" type="search" data-input="em-search" placeholder="Search a food to add…" value="${esc(sh.q || "")}" aria-label="Search food to add" autocomplete="off">
+      <div id="em-results">${emResults(sh)}</div>
       <div id="em-sum"><small>${fmt(k)} kcal · ${fmt(pr, 1)} g protein</small></div>
       <div class="row end"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="editmeal-save">Save changes</button></div>`;
   }
@@ -2177,6 +2185,14 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if (!m) return;
       openSheet({ type: "editmeal", id: el.dataset.id, meal: { name: m.name, meal: m.meal, items: m.items.map((e) => ({ name: e.name, g: Number(e.g) > 0 ? Number(e.g) : 100, g0: Number(e.g) > 0 ? Number(e.g) : 100, n: e.n, src: e.src })) } });
     },
+    "em-add"(el) {
+      const f = S.sheet.opts && S.sheet.opts[el.dataset.fid];
+      if (!f) return;
+      const g = Number(f.serving && f.serving.g) > 0 ? Number(f.serving.g) : 100;
+      S.sheet.meal.items.push({ name: f.name, g, g0: g, n: roundN(scaleN(f.per100, g / 100)), src: f.mine ? "mine" : "db" });
+      S.sheet.q = "";
+      renderSheet();
+    },
     "em-del"(el) { S.sheet.meal.items.splice(+el.dataset.i, 1); renderSheet(); },
     "editmeal-save"() {
       const sh = S.sheet, m = sh.meal;
@@ -2358,6 +2374,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if (bf) bf.placeholder = est == null ? "–" : "about " + fmt(est, 1);
       if (note) note.textContent = bfNote(est);
     },
+    "em-search"(el) { S.sheet.q = el.value; const b = $("#em-results"); if (b) b.innerHTML = emResults(S.sheet); },
     "em-name"(el) { S.sheet.meal.name = el.value; },
     "em-g"(el) { const e = S.sheet.meal.items[+el.dataset.i]; e.g = num(el.value) || 0; const b = $("#em-sum"); if (b) { const it = S.sheet.meal.items, k = it.reduce((a, x) => a + (Number(x.n && x.n.kcal) || 0) * (x.g0 > 0 ? x.g / x.g0 : 1), 0), pr = it.reduce((a, x) => a + (Number(x.n && x.n.p) || 0) * (x.g0 > 0 ? x.g / x.g0 : 1), 0); b.innerHTML = `<small>${fmt(k)} kcal · ${fmt(pr, 1)} g protein</small>`; } },
     "dish-search"(el) {
