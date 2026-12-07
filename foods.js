@@ -297,6 +297,7 @@ window.FOOD_ROWS = [
   ["Jaggery", "1 tbsp", 15, 383, 0.4, 98, 0.1, 0, 85, 0, 30, 1050, 80, 2.6, 70, 0.2, 0, 0, 0, "vellam gur bellam bella karupatti"],
   ["Honey", "1 tsp", 7, 304, 0.3, 82.4, 0, 0.2, 82.1, 0, 4, 52, 6, 0.42, 2, 0.22, 0.5, 0, 0, "then madhu shahad"],
   ["Gulab jamun", "1 piece", 50, 320, 4, 50, 12, 0.5, 40, 6, 80, 80, 70, 0.6, 10, 0.3, 0, 0.1, 0, "mithai sweet"],
+  ["Panko breadcrumbs", "1 tbsp", 7, 380, 11, 76, 2.5, 3, 3.5, 0.5, 450, 130, 40, 2.5, 25, 0.8, 0, 0, 0, "panko bread crumbs breadcrumbs crumb coating japanese"],
   ["Sweet treat (general)", "1 piece", 40, 400, 4.5, 58, 16, 1, 40, 7, 60, 100, 60, 0.6, 12, 0.4, 0, 0.1, 0, "mithai sweet dessert indian sweet treat cake pastry chocolate"],
   ["Paneer, high protein (packaged)", "100 g", 100, 190, 27, 3, 8, 0, 2, 5, 40, 80, 480, 0.3, 20, 2.5, 0, 0.8, 0, "noice high protein paneer hp paneer low fat paneer protein paneer packet"],
   ["Oreo (Rs 10 pack)", "1 pack", 41.75, 483, 5.2, 71.8, 19.7, 1.5, 38, 9.7, 168, 120, 15, 3, 25, 0.5, 0, 0, 0, "oreo biscuit cadbury oreo 10 rs cream sandwich biscuit"],
