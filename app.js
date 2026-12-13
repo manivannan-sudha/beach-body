@@ -188,6 +188,7 @@
       if (this.mode === "claude") return CLOUD.write(col, id, S.col[col][id]).then(() => true, (e) => { saveError(e); return false; });
       if (this.mode !== "device") return Promise.resolve(false);
       const v = S.col[col][id], key = col + "/" + id;
+      Supa.mark(key);
       return (v === undefined ? IDB.del("docs", key) : IDB.put("docs", key, v)).then(() => { askPersist(); return true; }, (e) => { saveError(e); return false; });
     },
     patch(col, id, patch) { S.col[col][id] = deepMerge(S.col[col][id] || {}, patch); scheduleRender(); return this.write(col, id); },
@@ -225,7 +226,7 @@
         return r.id;
       }
       const id = "ph-" + uid();
-      if (Store.mode === "device") await IDB.put("photos", id, blob);
+      if (Store.mode === "device") { await IDB.put("photos", id, blob); Supa.markPhoto(id); }
       else this.urls.set(id, URL.createObjectURL(blob));
       return id;
     },
@@ -237,20 +238,163 @@
       if (u) return u;
       if (Store.mode === "device" && !this.loading.has(v)) {
         this.loading.add(v);
-        IDB.get("photos", v).then((b) => { if (b) { this.urls.set(v, URL.createObjectURL(b)); scheduleRender(); } }, () => {});
+        this.blob(v).then((b) => { if (b) { this.urls.set(v, URL.createObjectURL(b)); scheduleRender(); } }, () => {});
       }
       return "";
     },
+    // From this phone, or from the cloud copy when this phone doesn't have it (a new phone, or a restored log).
     async blob(v) {
       if (String(v).startsWith("data:")) return (await fetch(v)).blob();
       if (Store.mode === "claude") { const r = await fetch("/_blob/" + encodeURIComponent(v)); return r.ok ? r.blob() : null; }
-      return Store.mode === "device" ? IDB.get("photos", v) : null;
+      if (Store.mode !== "device") return null;
+      return (await IDB.get("photos", v).catch(() => null)) || (await Supa.fetchPhoto(v));
     },
     async remove(v) {
       const u = this.urls.get(v);
       if (u) URL.revokeObjectURL(u);
       this.urls.delete(v);
-      if (Store.mode === "device") await IDB.del("photos", v).catch(() => {});
+      if (Store.mode === "device") { await IDB.del("photos", v).catch(() => {}); Supa.markPhoto(v, true); }
+    },
+  };
+
+  // ---------- cloud sync: a copy of the log in your own Supabase database ----------
+  // Claude reads it there for the weekly analysis and can change targets, which arrive here on the next sync.
+  // The tables are reachable only through bb_* database functions that check this phone's sync key;
+  // the database keeps only a hash of that key. The newest edit of each record wins.
+  const SUPA = { url: "https://fcjjwhcktynhqkctelsb.supabase.co", key: "sb_publishable_7auFvn8IneveNAiqazfIsQ_V05pEPsW" };
+  const Supa = {
+    busy: false, again: false, timer: 0, err: "", errCode: "",
+    on() { return Store.mode === "device" && !!S.meta.supaKey; },
+    pending() { return Object.keys(S.meta.supaDirty || {}).length + Object.keys(S.meta.supaPhotos || {}).length + (S.meta.supaPhotoDels || []).length; },
+    async rpc(fn, body, keepalive) {
+      const json = JSON.stringify(body);
+      const r = await fetch(`${SUPA.url}/rest/v1/rpc/${fn}`, {
+        method: "POST", headers: { apikey: SUPA.key, "Content-Type": "application/json" }, body: json,
+        keepalive: !!keepalive && json.length < 60000,
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw Object.assign(new Error((j && j.message) || "HTTP " + r.status), { status: r.status, code: (j && j.code) || "" });
+      return j;
+    },
+    // Remember what changed here until the cloud has it.
+    mark(key) {
+      if (!this.on()) return;
+      const d = Object.assign({}, S.meta.supaDirty);
+      d[key] = Math.max(Date.now(), (d[key] || 0) + 1);
+      Store.setMeta("supaDirty", d);
+      this.soon();
+    },
+    markPhoto(id, gone) {
+      if (!this.on()) return;
+      const up = Object.assign({}, S.meta.supaPhotos), dels = (S.meta.supaPhotoDels || []).filter((x) => x !== id);
+      if (!gone) up[id] = 1;
+      else if (up[id]) delete up[id];
+      else dels.push(id);
+      Store.setMeta("supaPhotos", up);
+      Store.setMeta("supaPhotoDels", dels);
+      this.soon();
+    },
+    soon(ms = 3000) { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), ms); },
+    async run(opts = {}) {
+      if (!this.on()) return;
+      if (this.busy) { this.again = true; return; }
+      clearTimeout(this.timer);
+      this.busy = true; this.again = false; scheduleRender();
+      const first = !S.meta.supaAt;
+      let changed = 0, coach = "";
+      try {
+        // Photos first, so a check-in never reaches the cloud before its pictures.
+        for (const id of Object.keys(S.meta.supaPhotos || {})) {
+          const b = await IDB.get("photos", id).catch(() => null);
+          if (b) await this.rpc("bb_photo_put", { p_key: S.meta.supaKey, p_id: id, p_mime: /^image\/(jpeg|png|webp)$/.test(b.type) ? b.type : "image/jpeg", p_data: (await blobToDataURL(b)).split(",")[1] });
+          const up = Object.assign({}, S.meta.supaPhotos); delete up[id];
+          await Store.setMeta("supaPhotos", up);
+        }
+        const dirty = Object.assign({}, S.meta.supaDirty), keys = Object.keys(dirty);
+        let i = 0;
+        do {
+          const chunk = keys.slice(i, i + 200), sent = {}, dels = (S.meta.supaPhotoDels || []).slice();
+          i += 200;
+          const docs = chunk.map((k) => {
+            const j = k.indexOf("/"), v = (S.col[k.slice(0, j)] || {})[k.slice(j + 1)];
+            sent[k] = dirty[k];
+            return { k, v: v === undefined ? null : v, t: dirty[k] };
+          });
+          const res = await this.rpc("bb_sync", { p_key: S.meta.supaKey, p_since: S.meta.supaSeq || 0, p_docs: docs, p_photo_dels: dels }, opts.keepalive);
+          // Clear what the cloud now has, unless it changed here again in the meantime.
+          const d2 = Object.assign({}, S.meta.supaDirty);
+          chunk.forEach((k) => { if (d2[k] === dirty[k]) delete d2[k]; });
+          await Store.setMeta("supaDirty", d2);
+          await Store.setMeta("supaPhotoDels", (S.meta.supaPhotoDels || []).filter((x) => !dels.includes(x)));
+          const a = await this.apply((res && res.docs) || [], sent);
+          changed += a.n; coach = coach || a.coach;
+          await Store.setMeta("supaSeq", (res && res.seq) || 0);
+        } while (i < keys.length);
+        await Store.setMeta("supaAt", Date.now());
+        this.err = ""; this.errCode = "";
+      } catch (e) {
+        console.warn("sync failed", e);
+        this.errCode = e && e.code === "42501" ? "key" : e instanceof TypeError || !navigator.onLine ? "offline" : "other";
+        this.err = this.errCode === "key" ? "The cloud copy doesn't accept this phone's sync key. Stop syncing here, then link again with the right key."
+          : this.errCode === "offline" ? "Couldn't reach the cloud. Your changes are safe on this phone and go up when you're back online."
+          : "Couldn't sync: " + ((e && e.message) || "unknown error") + ". It tries again in a minute.";
+        if (this.errCode !== "key") this.soon(60000);
+      }
+      this.busy = false;
+      scheduleRender();
+      if (S.sheet && S.sheet.type === "settings" && opts.fromSheet) renderSheet();
+      if (coach && !first) toast(coach === "config/profile" ? "Claude updated your targets" : "Claude updated your log");
+      if (this.again) this.soon(300);
+      return changed;
+    },
+    // Records that changed in the cloud. One edited here more recently stays, and goes up next.
+    async apply(docs, sent) {
+      let n = 0, coach = "";
+      for (const d of docs) {
+        if (sent[d.k] === d.t) continue;
+        const dt = (S.meta.supaDirty || {})[d.k];
+        if (dt && dt >= d.t) continue;
+        const j = d.k.indexOf("/"), c = d.k.slice(0, j), id = d.k.slice(j + 1);
+        if (!S.col[c] || !id) continue;
+        if (d.v == null) { delete S.col[c][id]; await IDB.del("docs", d.k); }
+        else { S.col[c][id] = d.v; await IDB.put("docs", d.k, d.v); }
+        if (dt) { const x = Object.assign({}, S.meta.supaDirty); delete x[d.k]; await Store.setMeta("supaDirty", x); }
+        n++;
+        if (d.src === "claude" && !coach) coach = d.k;
+      }
+      if (n) scheduleRender();
+      return { n, coach };
+    },
+    async fetchPhoto(id) {
+      if (!this.on() || !navigator.onLine) return null;
+      try {
+        const r = await this.rpc("bb_photo_get", { p_key: S.meta.supaKey, p_id: id });
+        if (!r || !r.data) return null;
+        const b = await (await fetch(`data:${r.mime};base64,${r.data}`)).blob();
+        await IDB.put("photos", id, b).catch(() => {});
+        return b;
+      } catch (e) { return null; }
+    },
+    // Turn sync on with a new key, or link this phone to an existing cloud copy with that copy's key.
+    async enable(linkKey) {
+      const key = linkKey || "bbs_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, "0")).join("");
+      await this.rpc("bb_claim", { p_key: key });
+      // Everything already here goes up. When linking, the cloud copy wins any record that exists in both.
+      const t = linkKey ? 1 : Date.now(), d = {}, ph = {};
+      for (const c of Object.keys(S.col)) for (const id of Object.keys(S.col[c])) d[c + "/" + id] = t;
+      for (const id of await IDB.keys("photos").catch(() => [])) ph[id] = 1;
+      await Store.setMeta("supaKey", key);
+      await Store.setMeta("supaSeq", 0);
+      await Store.setMeta("supaAt", null);
+      await Store.setMeta("supaDirty", d);
+      await Store.setMeta("supaPhotos", ph);
+      await Store.setMeta("supaPhotoDels", []);
+      return this.run({ fromSheet: true });
+    },
+    async disable() {
+      clearTimeout(this.timer);
+      for (const k of ["supaKey", "supaSeq", "supaAt", "supaDirty", "supaPhotos", "supaPhotoDels"]) await Store.setMeta(k, null);
+      this.err = ""; this.errCode = "";
     },
   };
 
@@ -421,6 +565,8 @@
     }
     const o = p.override || {};
     ["kcal", "p", "c", "f"].forEach((k) => { if (num(o[k])) t[k] = num(o[k]); });
+    // Your own calories without your own carbs: carbs take whatever protein and fat leave.
+    if (num(o.kcal) && !num(o.c)) t.c = Math.max(50, Math.round((t.kcal - t.p * 4 - t.f * 9) / 4));
     // A short-term plan from the coach (coach.json) sits on top until its end date, then lapses by itself.
     const cp = coachPlan(), ct = (cp && cp.targets) || {};
     if (cp) {
@@ -488,9 +634,16 @@
   function render() {
     const sync = $("#sync");
     const mode = Store.mode;
-    sync.className = "sync " + (mode === "claude" ? "cloud" : mode === "device" ? (S.persisted ? "cloud" : "local") : mode === "memory" ? "bad" : "");
-    sync.textContent = mode === "claude" ? "In your Claude" : mode === "device" ? "On this phone" : mode === "memory" ? "Not saving" : "Loading";
-    sync.title = mode === "claude" ? "Saved to your Claude account" : mode === "device" ? (S.persisted ? "Saved on this device, protected from automatic clean-up" : "Saved on this device. Download backups now and then.") : "";
+    if (Supa.on()) {
+      // Changes wait a few seconds before going up, so a run of edits travels together.
+      sync.className = "sync " + (Supa.errCode === "key" ? "bad" : Supa.err ? "local" : "cloud");
+      sync.textContent = Supa.errCode === "key" ? "Sync off" : Supa.err ? "Not synced" : Supa.busy || Supa.pending() ? "Syncing" : "Synced";
+      sync.title = S.meta.supaAt ? "Last synced " + new Date(S.meta.supaAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Not synced yet";
+    } else {
+      sync.className = "sync " + (mode === "claude" ? "cloud" : mode === "device" ? (S.persisted ? "cloud" : "local") : mode === "memory" ? "bad" : "");
+      sync.textContent = mode === "claude" ? "In your Claude" : mode === "device" ? "On this phone" : mode === "memory" ? "Not saving" : "Loading";
+      sync.title = mode === "claude" ? "Saved to your Claude account" : mode === "device" ? (S.persisted ? "Saved on this device, protected from automatic clean-up" : "Saved on this device. Download backups now and then.") : "";
+    }
     $$(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === S.ui.tab ? "page" : "false"));
     syncFab();
     const tab = S.ui.tab;
@@ -1188,7 +1341,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 31; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 32; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1908,10 +2061,14 @@
       <h3>Notes for Claude</h3>
       <label class="f" for="s-food">Food: what you eat and don't<textarea id="s-food" rows="2" maxlength="300" placeholder="e.g. Pescatarian, no peanuts">${esc(p.foodNotes || "")}</textarea></label>
       <label class="f" for="s-train">Training<textarea id="s-train" rows="2" maxlength="300" placeholder="e.g. Lifting three days a week, new to running">${esc(p.trainNotes || "")}</textarea></label>
-      <p class="muted">Photo estimates and the weekly review read these, with your goals. Like everything else, they stay on this phone.</p>
+      <p class="muted">Photo estimates and the weekly review read these, with your goals.${Supa.on() ? "" : " Like everything else, they stay on this phone."}</p>
       <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile and goals</button></div>
 
 ${CL ? "" : `      <hr class="sep">
+      <h3>Cloud sync</h3>
+      ${supaSection(sh)}
+
+      <hr class="sep">
       <h3>Claude estimates</h3>
       <p class="muted">Food search is instant and works offline. Claude only runs when you use Photo or Describe for something new, and each item it estimates is saved to My foods for next time. It uses your own Anthropic API key, billed to your Anthropic account.</p>
       ${S.meta.apiKey ? `<p class="note">A key ending in <b>${esc(String(S.meta.apiKey).slice(-4))}</b> is saved on this phone.</p>` : ""}
@@ -1941,12 +2098,12 @@ ${CL ? "" : `      <hr class="sep">
 
       ${S.accessOn ? `<hr class="sep">
       <h3>Privacy</h3>
-      <p class="muted">Beach Body asks for your passcode the first time it opens on a device. Your log and API key never leave this phone, so anyone else who opens the link only gets an empty app of their own.</p>
+      <p class="muted">Beach Body asks for your passcode the first time it opens on a device. ${Supa.on() ? "Your API key never leaves this phone, and your log goes only to your own cloud copy" : "Your log and API key never leave this phone"}, so anyone else who opens the link only gets an empty app of their own.</p>
       <div class="row"><button class="btn small" data-act="lockdevice">Lock this device</button></div>` : ""}
 
       <hr class="sep">
       <h3>Your data</h3>
-      ${CL ? `<p class="muted">Saved to your Claude account, so it follows you across devices and your coach can read it. Photos too. Backups still work if you want a copy.${S.meta.lastBackup ? " Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : ""}</p>` : `<p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>`}
+      ${CL ? `<p class="muted">Saved to your Claude account, so it follows you across devices and your coach can read it. Photos too. Backups still work if you want a copy.${S.meta.lastBackup ? " Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : ""}</p>` : `<p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${[Supa.on() ? "Cloud sync keeps a second copy in your own Supabase database." : "", syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : ""].filter(Boolean).join(" ") || "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>`}
       ${sh.importData ? `<p class="note warn">Restore ${esc(sh.importInfo)}? Entries with the same date are replaced.</p><div class="row"><button class="btn" data-act="import-cancel">Cancel</button><button class="btn primary" data-act="import-go"${sh.importBusy ? " disabled" : ""}>Restore</button></div>`
         : `<div class="row"><button class="btn small" data-act="export">Download backup</button><label class="btn small" for="s-import">Restore a backup</label><input id="s-import" class="vh" type="file" accept="application/json,.json" data-file="import"></div>`}
 ${CL ? "" : `      <hr class="sep">
@@ -1962,6 +2119,38 @@ ${CL ? "" : `      <hr class="sep">
       ${syncCfg() ? `<div class="row"><button class="btn small" data-act="syncnow"${sh.syncBusy ? " disabled" : ""}>${sh.syncBusy ? "Sending…" : "Send now"}</button><button class="btn small danger" data-act="syncoff">Turn off</button></div>` : ""}
 `}
       <small class="muted">App version ${APP_VERSION}</small>`;
+  }
+
+  function supaSection(sh) {
+    const msg = sh.supaMsg ? `<p class="${sh.supaOk ? "note" : "err"}">${esc(sh.supaMsg)}</p>` : "";
+    if (!Supa.on()) {
+      return `<p class="muted">Keep a copy of your log, photos included, in your own Supabase database. Claude reads it there for your weekly analysis, and can change your targets for you; changes arrive here the next time the app opens.</p>
+        ${msg}
+        <div class="row"><button class="btn primary" data-act="supaon"${sh.supaBusy ? " disabled" : ""}>Turn on sync</button></div>
+        <p class="muted">Already syncing on another phone? Paste its sync key here instead.</p>
+        <div class="row"><input id="s-supakey" type="password" autocomplete="off" spellcheck="false" placeholder="Sync key (bbs_…)" aria-label="Sync key from your other phone" style="flex:1"><button class="btn small" data-act="supalink"${sh.supaBusy ? " disabled" : ""}>Link</button></div>`;
+    }
+    const n = Supa.pending(), at = S.meta.supaAt;
+    const when = at ? new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+    const status = Supa.busy ? "Syncing now…" : Supa.err ? "" : at ? `Synced ${when}.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting.` : ""}` : "Not synced yet.";
+    return `${status ? `<p class="note">Sync is on. ${esc(status)}</p>` : ""}
+      ${Supa.err ? `<p class="err">${esc(Supa.err)}</p>` : ""}
+      ${msg}
+      <div class="row"><button class="btn small" data-act="supanow"${Supa.busy ? " disabled" : ""}>Sync now</button><button class="btn small" data-act="supacopy">Copy sync key</button><button class="btn small danger" data-act="supaoff">Stop syncing here</button></div>
+      <small>The sync key works like a password for your cloud copy. Paste it only into Beach Body on your own phones. Stopping here keeps the cloud copy.</small>`;
+  }
+  async function supaAction(sh, fn, okMsg) {
+    sh.supaBusy = true; sh.supaMsg = null; renderSheet();
+    try { await fn(); sh.supaOk = !Supa.err; sh.supaMsg = Supa.err ? null : okMsg; }
+    catch (e) {
+      sh.supaOk = false;
+      sh.supaMsg = e && e.code === "42501" ? "Sync is already set up from another phone. Copy the sync key there (Settings, Cloud sync) and paste it here."
+        : e && e.code === "22023" ? "That isn't a sync key. Copy it again from your other phone."
+        : e instanceof TypeError ? "Couldn't reach the cloud. Check your connection and try again." : "Couldn't turn on sync: " + ((e && e.message) || "unknown error");
+    }
+    sh.supaBusy = false;
+    if (S.sheet === sh) renderSheet();
+    scheduleRender();
   }
 
   // The QR library loads only when settings opens.
@@ -2317,6 +2506,24 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if (S.sheet === sh) renderSheet();
     },
     lockdevice(el) { if (!armed(el)) return; lsSet(ACCESS_KEY, null); location.reload(); },
+    supaon() { const sh = S.sheet; supaAction(sh, () => Supa.enable(), null); },
+    supalink() {
+      const sh = S.sheet, k = val("s-supakey").trim();
+      if (!/^bbs_[0-9a-f]{64}$/.test(k)) { sh.supaOk = false; sh.supaMsg = "That isn't a sync key. It starts with bbs_. Copy it again from your other phone."; renderSheet(); return; }
+      supaAction(sh, () => Supa.enable(k), "Linked. Your log from the cloud is on this phone now.");
+    },
+    supanow() { const sh = S.sheet; supaAction(sh, () => Supa.run({ fromSheet: true }), null); },
+    supacopy() {
+      const k = S.meta.supaKey || "";
+      const p = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(k) : Promise.reject(new Error("no clipboard"));
+      p.then(() => toast("Sync key copied"), () => toast("Couldn't copy. Allow clipboard access and try again."));
+    },
+    async supaoff(el) {
+      if (!armed(el)) return;
+      await Supa.disable();
+      S.sheet.supaOk = true; S.sheet.supaMsg = "Sync is off on this phone. The cloud copy is still there.";
+      renderSheet(); scheduleRender();
+    },
     "food-meal"(el) {
       const sh = S.sheet;
       sh.meal = el.dataset.meal;
@@ -2740,8 +2947,15 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     started = true;
     render();
     lastW = ($("#view") && $("#view").clientWidth) || 0;
-    Store.init().then(dropCopiedCheckin).then(() => { loadCoach(); autoSync(); });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadCoach(); autoSync(); } });
+    Store.init().then(dropCopiedCheckin).then(() => { loadCoach(); autoSync(); Supa.run(); });
+    // Pull Claude's changes when the app comes back to the front; push anything unsent when it goes to the back.
+    let shownAt = Date.now();
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { if (Supa.pending()) Supa.run({ keepalive: true }); return; }
+      loadCoach(); autoSync();
+      if (Date.now() - shownAt > 30000) { shownAt = Date.now(); Supa.run(); }
+    });
+    window.addEventListener("online", () => Supa.run());
   }
   // Earlier versions copied one check-in onto every device that opened the app (marked by the "firstCheckin"
   // meta key). On a device where nothing else was ever logged, that copy isn't anyone's data: remove it, once.
