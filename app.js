@@ -376,10 +376,32 @@
     }
     const o = p.override || {};
     ["kcal", "p", "c", "f"].forEach((k) => { if (num(o[k])) t[k] = num(o[k]); });
+    // A short-term plan from the coach (coach.json) sits on top until its end date, then lapses by itself.
+    const cp = coachPlan(), ct = (cp && cp.targets) || {};
+    if (cp) {
+      ["kcal", "p", "c", "f"].forEach((k) => { if (num(ct[k])) t[k] = num(ct[k]); });
+      if (num(ct.kcal) && !num(ct.c)) t.c = Math.max(100, Math.round((t.kcal - t.p * 4 - t.f * 9) / 4));
+    }
     return t;
   }
 
-  const stepGoal = () => num(prof().stepGoal) || 6000;
+  const stepGoal = () => { const cp = coachPlan(); return (cp && num(cp.stepGoal)) || num(prof().stepGoal) || 6000; };
+
+  // ---------- coach plan: a small public file (coach.json) with this week's targets, read on open ----------
+  function coachPlan() {
+    const c = S.meta.coach, d = today();
+    if (!c || typeof c !== "object") return null;
+    if ((c.from && d < c.from) || (c.until && d > c.until)) return null;
+    return c;
+  }
+  async function loadCoach() {
+    try {
+      const r = await fetch("coach.json", { cache: "no-store" });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j && typeof j === "object" && JSON.stringify(j) !== JSON.stringify(S.meta.coach || null)) { await Store.setMeta("coach", j); scheduleRender(); }
+    } catch (e) { /* offline: keep the last plan */ }
+  }
 
   function rateCheck() {
     const ws = weights();
@@ -433,6 +455,7 @@
       <button class="datebtn" data-act="day" data-n="0" title="Jump to today">${isToday ? "<span>Today</span>" : ""}${esc(fmtDate(d, { weekday: "short", day: "numeric", month: "short" }))}</button>
       <button class="icon-btn" data-act="day" data-n="1" aria-label="Next day">${I.right}</button>
     </div>
+    ${isToday && coachPlan() && coachPlan().message ? `<div class="note"><b>Coach plan${coachPlan().until ? " until " + esc(fmtDate(coachPlan().until, { day: "numeric", month: "short" })) : ""}.</b> ${esc(coachPlan().message)}</div>` : ""}
     ${S.loaded && t.estimated ? `<div class="note warn spread"><span>Add your height and weight to get your own calorie and macro targets. Until then the log uses 2,100 kcal and 120 g protein.</span><button class="btn small primary" data-act="settings">Set targets</button></div>` : ""}
     <section class="hero" aria-label="Calories and macros">
       ${dial(tot.kcal, t.kcal)}
@@ -1111,7 +1134,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 19; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 30; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1868,9 +1891,20 @@
 
       <hr class="sep">
       <h3>Your data</h3>
-      <p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. Nothing is uploaded anywhere. Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>
+      <p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>
       ${sh.importData ? `<p class="note warn">Restore ${esc(sh.importInfo)}? Entries with the same date are replaced.</p><div class="row"><button class="btn" data-act="import-cancel">Cancel</button><button class="btn primary" data-act="import-go"${sh.importBusy ? " disabled" : ""}>Restore</button></div>`
         : `<div class="row"><button class="btn small" data-act="export">Download backup</button><label class="btn small" for="s-import">Restore a backup</label><input id="s-import" class="vh" type="file" accept="application/json,.json" data-file="import"></div>`}
+      <hr class="sep">
+      <h3>Coach sync (optional)</h3>
+      <p class="muted">Sends a copy of your log, workouts, check-ins and progress photos to a <b>private</b> GitHub repo of yours, so your coach can read it without you sending backups. It updates when you open the app, at most every 3 hours. The token stays on this phone only.</p>
+      ${syncCfg() ? `<p class="note">${S.meta.syncErr ? "<b>Last attempt failed.</b> " + esc(S.meta.syncErr) : S.meta.syncLast ? "Last sent " + esc(new Date(S.meta.syncLast).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })) + " to <b>" + esc(syncCfg().repo) + "</b>." : "Saved for <b>" + esc(syncCfg().repo) + "</b>. Not sent yet."}</p>` : `<ol class="muted">
+        <li>On github.com create a <b>private</b> repo, for example <b>beach-body-data</b>.</li>
+        <li>Settings, Developer settings, Fine-grained tokens: make one for that repo only, with Contents set to read and write.</li>
+        <li>Paste the repo name and token here.</li></ol>`}
+      <div class="row"><input id="s-syncrepo" type="text" autocomplete="off" spellcheck="false" placeholder="owner/repo" value="${esc((S.meta.sync && S.meta.sync.repo) || "")}" aria-label="Private GitHub repo" style="flex:1"></div>
+      <div class="row"><input id="s-synctok" type="password" autocomplete="off" spellcheck="false" placeholder="${syncCfg() ? "Paste a new token to replace it" : "Fine-grained token (github_pat_…)"}" aria-label="GitHub token" style="flex:1"><button class="btn small primary" data-act="syncsave">Save</button></div>
+      ${sh.syncMsg ? `<p class="note ${sh.syncOk ? "" : "warn"}">${esc(sh.syncMsg)}</p>` : ""}
+      ${syncCfg() ? `<div class="row"><button class="btn small" data-act="syncnow"${sh.syncBusy ? " disabled" : ""}>${sh.syncBusy ? "Sending…" : "Send now"}</button><button class="btn small danger" data-act="syncoff">Turn off</button></div>` : ""}
       <small class="muted">App version ${APP_VERSION}</small>`;
   }
 
@@ -1951,6 +1985,75 @@
       if (ok && old) Photos.remove(old);
       toast("Photo saved on this phone");
     } catch (e) { saveError(e); }
+  }
+
+  // ---------- coach sync: optional, sends a copy of your log to YOUR private GitHub repo so the coach can read it ----------
+  const syncCfg = () => { const c = S.meta.sync; return c && /^[\w.-]+\/[\w.-]+$/.test(c.repo || "") && c.token ? c : null; };
+  const b64utf8 = (str) => {
+    const b = new TextEncoder().encode(str); let bin = "";
+    for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
+  async function ghPut(cfg, path, b64, message) {
+    const url = `https://api.github.com/repos/${cfg.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
+    const headers = { Authorization: "Bearer " + cfg.token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let sha;
+      const g = await fetch(url, { headers, cache: "no-store" });
+      if (g.status === 401) throw new Error("The token was refused. Check it hasn't expired.");
+      if (g.status === 200) sha = (await g.json()).sha;
+      else if (g.status !== 404) throw new Error("GitHub answered " + g.status + " while checking " + path);
+      const r = await fetch(url, { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, headers), body: JSON.stringify({ message, content: b64, sha }) });
+      if (r.ok) return true;
+      if (r.status === 409 || r.status === 422) continue;
+      if (r.status === 403 || r.status === 404) throw new Error("No write access to " + cfg.repo + ". The token needs Contents: read and write on that repo.");
+      throw new Error("GitHub answered " + r.status + " while saving " + path);
+    }
+    throw new Error("GitHub kept refusing " + path + ". Try again in a minute.");
+  }
+  let syncing = false;
+  async function syncNow(manual) {
+    const cfg = syncCfg();
+    if (!cfg || syncing || Store.mode !== "device") return;
+    syncing = true;
+    if (manual && S.sheet && S.sheet.type === "settings") { S.sheet.syncBusy = true; S.sheet.syncMsg = null; renderSheet(); }
+    try {
+      const done = Object.assign({}, S.meta.syncedPhotos || {}), photoFiles = {};
+      if (cfg.photos !== false) {
+        for (const m of Object.values(S.col.measures)) {
+          for (const pose of POSES) {
+            const v = m && m.photos && m.photos[pose];
+            if (!v || String(v).startsWith("data:")) continue;
+            const path = `photos/${m.date}-${pose}.jpg`;
+            photoFiles[v] = path;
+            if (done[v]) continue;
+            const b = await Photos.blob(v);
+            if (!b) continue;
+            await ghPut(cfg, path, await blobToBase64(b), `Photo ${m.date} ${pose}`);
+            done[v] = path;
+          }
+        }
+        await Store.setMeta("syncedPhotos", done);
+      }
+      const body = JSON.stringify({ app: "beach-body", v: 2, exported: new Date().toISOString(), data: S.col, photoFiles });
+      await ghPut(cfg, "data.json", b64utf8(body), "Sync " + new Date().toISOString().slice(0, 16));
+      await Store.setMeta("syncLast", Date.now());
+      await Store.setMeta("syncErr", null);
+      if (manual) toast("Sent to your coach");
+    } catch (e) {
+      console.warn("sync failed", e);
+      const msg = e && e.message && !/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? e.message : "Couldn't reach GitHub. It will try again next time you open the app.";
+      await Store.setMeta("syncErr", msg);
+      if (manual) toast(msg, 5000);
+    } finally {
+      syncing = false;
+      if (S.sheet && S.sheet.type === "settings") { S.sheet.syncBusy = false; renderSheet(); }
+    }
+  }
+  // At most every 3 hours, when the app opens or comes back to the front.
+  function autoSync() {
+    if (!syncCfg() || document.hidden) return;
+    if (Date.now() - (S.meta.syncLast || 0) > 3 * 3600 * 1000) syncNow(false);
   }
 
   // ---------- backup ----------
@@ -2114,6 +2217,25 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       closeSheet();
     },
     delsaved(el) { if (!armed(el)) return; Store.patch("config", "meals", { items: { [el.dataset.id]: null } }).then(() => renderSheet()); },
+    async syncsave() {
+      const sh = S.sheet, repo = val("s-syncrepo").trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""), tok = val("s-synctok").trim();
+      const cur = S.meta.sync || {};
+      const token = tok || cur.token;
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { sh.syncMsg = "Enter the repo as owner/repo, for example manivannan-sudha/beach-body-data."; sh.syncOk = false; renderSheet(); return; }
+      if (!token || !/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) { sh.syncMsg = "That doesn't look like a GitHub token. Fine-grained ones start with github_pat_."; sh.syncOk = false; renderSheet(); return; }
+      await Store.setMeta("sync", { repo, token, photos: true });
+      await Store.setMeta("syncErr", null);
+      sh.syncMsg = "Saved. Sending your first copy…"; sh.syncOk = true; renderSheet();
+      await syncNow(true);
+      if (S.sheet) { S.sheet.syncMsg = S.meta.syncErr ? null : "Sent. Your coach can read it now."; S.sheet.syncOk = true; if (S.sheet.type === "settings") renderSheet(); }
+    },
+    syncnow() { syncNow(true); },
+    async syncoff(el) {
+      if (!armed(el)) return;
+      await Store.setMeta("sync", null); await Store.setMeta("syncErr", null); await Store.setMeta("syncLast", null); await Store.setMeta("syncedPhotos", null);
+      S.sheet.syncMsg = "Coach sync is off. The token was removed from this phone."; S.sheet.syncOk = true;
+      renderSheet();
+    },
     async savekey() {
       const k = val("s-key").trim(), sh = S.sheet;
       if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(k)) { sh.keyMsg = "That doesn't look like an Anthropic API key. It starts with sk-ant-."; sh.keyOk = false; renderSheet(); return; }
@@ -2562,7 +2684,8 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     started = true;
     render();
     lastW = ($("#view") && $("#view").clientWidth) || 0;
-    Store.init().then(dropCopiedCheckin);
+    Store.init().then(dropCopiedCheckin).then(() => { loadCoach(); autoSync(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadCoach(); autoSync(); } });
   }
   // Earlier versions copied one check-in onto every device that opened the app (marked by the "firstCheckin"
   // meta key). On a device where nothing else was ever logged, that copy isn't anyone's data: remove it, once.

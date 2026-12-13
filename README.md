@@ -23,3 +23,8 @@ Open the site in Chrome on your phone, tap ⋮, then **Install app** or **Add to
 ## Development
 
 Plain HTML, CSS and JavaScript with no build step. Serve the folder with any static server, for example `npx serve .`. The service worker only registers over HTTPS.
+
+
+## Coach plan and Coach sync
+- `coach.json` (repo root) holds a short-term plan (calorie, protein and step targets plus a note) with `from` and `until` dates. The app reads it on open and lapses back to your own targets after `until`.
+- Settings has an optional **Coach sync**: it sends a copy of your log and progress photos to a private GitHub repo you own (fine-grained token, Contents read and write on that repo only). The token stays on the phone. Never point it at a public repo.
