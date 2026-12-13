@@ -5,6 +5,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // The Claude-hosted copy (an artifact) sets this; it keeps its data in the artifact's database instead of on the phone.
+  const CL = !!window.BB_ARTIFACT;
   const num = (v) => { if (v == null || v === "") return null; const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : null; };
   const r0 = (n) => Math.round(n);
   const r1 = (n) => Math.round(n * 10) / 10;
@@ -129,9 +131,43 @@
     values(store) { return this.run(store, "readonly", (s) => s.getAll()); },
   };
 
+  // ---------- Claude-hosted copy: data lives in the artifact database (readable by the coach), photos in artifact assets ----------
+  const CLOUD = {
+    db: null, assets: null, q: new Map(),
+    async open() {
+      const t = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+      this.db = await t(window.claude.use("db"), 30000);
+      if (!this.db) throw new Error("db unavailable");
+      this.assets = await t(window.claude.use("assets"), 15000).catch(() => null);
+    },
+    write(col, id, v) {
+      const k = col + "/" + id, prev = this.q.get(k) || Promise.resolve();
+      const run = prev.catch(() => {}).then(() => (v === undefined ? this.db.doc(k).delete() : this.db.doc(k).set(JSON.parse(JSON.stringify(v)))));
+      this.q.set(k, run);
+      return run;
+    },
+  };
+
   const Store = {
     mode: "loading",
     async init() {
+      if (CL) {
+        try {
+          await CLOUD.open();
+          for (const c of Object.keys(S.col)) {
+            const snap = await CLOUD.db.collection(c).get();
+            snap.docs.forEach((d) => { S.col[c][d.id] = JSON.parse(JSON.stringify(d.data())); });
+          }
+          try { Object.assign(S.meta, JSON.parse(localStorage.getItem("bb.meta") || "{}")); } catch (e) { /* storage blocked */ }
+          this.mode = "claude";
+        } catch (e) {
+          console.warn("cloud storage unavailable", e);
+          this.mode = "memory";
+        }
+        S.loaded = true;
+        scheduleRender();
+        return;
+      }
       try {
         await IDB.open();
         const [keys, vals] = await Promise.all([IDB.keys("docs"), IDB.values("docs")]);
@@ -149,6 +185,7 @@
       scheduleRender();
     },
     write(col, id) {
+      if (this.mode === "claude") return CLOUD.write(col, id, S.col[col][id]).then(() => true, (e) => { saveError(e); return false; });
       if (this.mode !== "device") return Promise.resolve(false);
       const v = S.col[col][id], key = col + "/" + id;
       return (v === undefined ? IDB.del("docs", key) : IDB.put("docs", key, v)).then(() => { askPersist(); return true; }, (e) => { saveError(e); return false; });
@@ -158,6 +195,7 @@
     del(col, id) { delete S.col[col][id]; scheduleRender(); return this.write(col, id); },
     setMeta(key, val) {
       if (val == null) delete S.meta[key]; else S.meta[key] = val;
+      if (this.mode === "claude") { try { localStorage.setItem("bb.meta", JSON.stringify(S.meta)); } catch (e) { /* storage blocked */ } return Promise.resolve(); }
       if (this.mode !== "device") return Promise.resolve();
       return (val == null ? IDB.del("meta", key) : IDB.put("meta", key, val)).catch(saveError);
     },
@@ -181,6 +219,11 @@
     urls: new Map(),
     loading: new Set(),
     async save(blob) {
+      if (Store.mode === "claude") {
+        if (!CLOUD.assets) throw new Error("Photo storage isn't available in this view.");
+        const r = await CLOUD.assets.upload(new Blob([blob], { type: blob.type || "image/jpeg" }));
+        return r.id;
+      }
       const id = "ph-" + uid();
       if (Store.mode === "device") await IDB.put("photos", id, blob);
       else this.urls.set(id, URL.createObjectURL(blob));
@@ -189,6 +232,7 @@
     url(v) {
       if (!v) return "";
       if (String(v).startsWith("data:")) return v;
+      if (Store.mode === "claude") return "/_blob/" + encodeURIComponent(v);
       const u = this.urls.get(v);
       if (u) return u;
       if (Store.mode === "device" && !this.loading.has(v)) {
@@ -199,6 +243,7 @@
     },
     async blob(v) {
       if (String(v).startsWith("data:")) return (await fetch(v)).blob();
+      if (Store.mode === "claude") { const r = await fetch("/_blob/" + encodeURIComponent(v)); return r.ok ? r.blob() : null; }
       return Store.mode === "device" ? IDB.get("photos", v) : null;
     },
     async remove(v) {
@@ -395,6 +440,15 @@
     return c;
   }
   async function loadCoach() {
+    if (CL) {
+      try {
+        if (!CLOUD.db) return;
+        const snap = await CLOUD.db.doc("coach/plan").get();
+        const j = snap.exists ? JSON.parse(JSON.stringify(snap.data())) : null;
+        if (JSON.stringify(j) !== JSON.stringify(S.meta.coach || null)) { await Store.setMeta("coach", j); scheduleRender(); }
+      } catch (e) { /* keep the last plan */ }
+      return;
+    }
     try {
       const r = await fetch("coach.json", { cache: "no-store" });
       if (!r.ok) return;
@@ -434,9 +488,9 @@
   function render() {
     const sync = $("#sync");
     const mode = Store.mode;
-    sync.className = "sync " + (mode === "device" ? (S.persisted ? "cloud" : "local") : mode === "memory" ? "bad" : "");
-    sync.textContent = mode === "device" ? "On this phone" : mode === "memory" ? "Not saving" : "Loading";
-    sync.title = mode === "device" ? (S.persisted ? "Saved on this device, protected from automatic clean-up" : "Saved on this device. Download backups now and then.") : "";
+    sync.className = "sync " + (mode === "claude" ? "cloud" : mode === "device" ? (S.persisted ? "cloud" : "local") : mode === "memory" ? "bad" : "");
+    sync.textContent = mode === "claude" ? "In your Claude" : mode === "device" ? "On this phone" : mode === "memory" ? "Not saving" : "Loading";
+    sync.title = mode === "claude" ? "Saved to your Claude account" : mode === "device" ? (S.persisted ? "Saved on this device, protected from automatic clean-up" : "Saved on this device. Download backups now and then.") : "";
     $$(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === S.ui.tab ? "page" : "false"));
     syncFab();
     const tab = S.ui.tab;
@@ -1134,7 +1188,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 30; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 31; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1857,7 +1911,7 @@
       <p class="muted">Photo estimates and the weekly review read these, with your goals. Like everything else, they stay on this phone.</p>
       <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile and goals</button></div>
 
-      <hr class="sep">
+${CL ? "" : `      <hr class="sep">
       <h3>Claude estimates</h3>
       <p class="muted">Food search is instant and works offline. Claude only runs when you use Photo or Describe for something new, and each item it estimates is saved to My foods for next time. It uses your own Anthropic API key, billed to your Anthropic account.</p>
       ${S.meta.apiKey ? `<p class="note">A key ending in <b>${esc(String(S.meta.apiKey).slice(-4))}</b> is saved on this phone.</p>` : ""}
@@ -1867,6 +1921,7 @@
       ${sh.keyMsg ? `<p class="${sh.keyOk ? "note" : "err"}">${esc(sh.keyMsg)}</p>` : ""}
       <small>Estimates use Claude Haiku 5.5, the fastest and cheapest Claude model, at roughly a tenth of a US cent per photo. The key stays on this phone and is sent only to Anthropic. Set a monthly spend limit in the Anthropic console.</small>
 
+`}
       <hr class="sep">
       <h3>Food database</h3>
       <p class="muted">Built in: South Indian tiffin, rice, curries, chutneys, snacks and sweets, common North Indian and chicken dishes, fruit and juices, nuts and seeds, fast food, air fryer dishes, and plant and yeast protein powders. Dishes are per 100 g as eaten (cooked weight), worked out from standard home recipes with IFCT 2017 and USDA ingredient values. Raw chicken, paneer, soya chunks and oats are per 100 g as bought. When Claude estimates something already in the list, it uses the list's values; anything new is saved to My foods.</p>
@@ -1891,10 +1946,10 @@
 
       <hr class="sep">
       <h3>Your data</h3>
-      <p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>
+      ${CL ? `<p class="muted">Saved to your Claude account, so it follows you across devices and your coach can read it. Photos too. Backups still work if you want a copy.${S.meta.lastBackup ? " Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : ""}</p>` : `<p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>`}
       ${sh.importData ? `<p class="note warn">Restore ${esc(sh.importInfo)}? Entries with the same date are replaced.</p><div class="row"><button class="btn" data-act="import-cancel">Cancel</button><button class="btn primary" data-act="import-go"${sh.importBusy ? " disabled" : ""}>Restore</button></div>`
         : `<div class="row"><button class="btn small" data-act="export">Download backup</button><label class="btn small" for="s-import">Restore a backup</label><input id="s-import" class="vh" type="file" accept="application/json,.json" data-file="import"></div>`}
-      <hr class="sep">
+${CL ? "" : `      <hr class="sep">
       <h3>Coach sync (optional)</h3>
       <p class="muted">Sends a copy of your log, workouts, check-ins and progress photos to a <b>private</b> GitHub repo of yours, so your coach can read it without you sending backups. It updates when you open the app, at most every 3 hours. The token stays on this phone only.</p>
       ${syncCfg() ? `<p class="note">${S.meta.syncErr ? "<b>Last attempt failed.</b> " + esc(S.meta.syncErr) : S.meta.syncLast ? "Last sent " + esc(new Date(S.meta.syncLast).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })) + " to <b>" + esc(syncCfg().repo) + "</b>." : "Saved for <b>" + esc(syncCfg().repo) + "</b>. Not sent yet."}</p>` : `<ol class="muted">
@@ -1905,6 +1960,7 @@
       <div class="row"><input id="s-synctok" type="password" autocomplete="off" spellcheck="false" placeholder="${syncCfg() ? "Paste a new token to replace it" : "Fine-grained token (github_pat_…)"}" aria-label="GitHub token" style="flex:1"><button class="btn small primary" data-act="syncsave">Save</button></div>
       ${sh.syncMsg ? `<p class="note ${sh.syncOk ? "" : "warn"}">${esc(sh.syncMsg)}</p>` : ""}
       ${syncCfg() ? `<div class="row"><button class="btn small" data-act="syncnow"${sh.syncBusy ? " disabled" : ""}>${sh.syncBusy ? "Sending…" : "Send now"}</button><button class="btn small danger" data-act="syncoff">Turn off</button></div>` : ""}
+`}
       <small class="muted">App version ${APP_VERSION}</small>`;
   }
 
@@ -2709,7 +2765,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     } catch (e) { /* ignore */ }
     const h = (location.hash || "").slice(1);
     if (["today", "train", "body", "trends"].includes(h)) S.ui.tab = h;
-    if ("serviceWorker" in navigator && location.protocol === "https:") {
+    if (!CL && "serviceWorker" in navigator && location.protocol === "https:") {
       navigator.serviceWorker.register("sw.js").catch((e) => console.warn("offline support unavailable", e));
       // A new version took over: reload once so the screen runs it, but never in the middle of adding something.
       const hadController = !!navigator.serviceWorker.controller;
@@ -2724,6 +2780,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       document.addEventListener("focusout", () => setTimeout(reloadIfIdle, 300));
       updateWhenIdle = reloadIfIdle;
     }
+    if (CL) { start(); return; }
     const a = await loadAccess();
     const saved = lsGet(ACCESS_KEY);
     S.accessOn = !!a.hash || (!!a.offline && !!saved);
