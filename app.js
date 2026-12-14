@@ -800,15 +800,23 @@
     </section>`;
   }
 
+  // The chart starts at the first weigh-in inside the window (at least 14 days shown), not at a fixed 60 days back.
+  function weightStart(days) {
+    const end = today(), cap = addDays(end, -(days - 1)), first = weights().find((w) => w.date >= cap);
+    const start = first ? first.date : cap, min = addDays(end, -13);
+    return start > min ? min : start;
+  }
+  const weightSince = (days) => weights().some((w) => w.date >= addDays(today(), -(days - 1))) ? "Since " + fmtDate(weightStart(days), { day: "numeric", month: "short" }) : "Last " + days + " days";
   function weightChart(days) {
-    const end = today(), start = addDays(end, -(days - 1));
-    const dates = Array.from({ length: days }, (_, i) => addDays(start, i));
+    const end = today(), start = weightStart(days);
+    const n = Math.round((parseISO(end) - parseISO(start)) / 864e5) + 1;
+    const dates = Array.from({ length: n }, (_, i) => addDays(start, i));
     const raw = new Map(weights().filter((w) => w.date >= start).map((w) => [w.date, w.v]));
     const avg = new Map();
     let seen = false;
     dates.forEach((d) => { if (raw.has(d)) seen = true; if (seen) { const v = avgWeight(d); if (v != null) avg.set(d, v); } });
     return chart("wt", {
-      label: "Weight over the last 60 days", dates, unit: "kg", dec: 1, endLabel: true, target: num(prof().goalKg) || null, targetLabel: "Goal",
+      label: "Weight " + weightSince(days).toLowerCase(), dates, unit: "kg", dec: 1, endLabel: true, target: num(prof().goalKg) || null, targetLabel: "Goal",
       series: [{ name: "Weigh-in", kind: "dot", color: "var(--dot)", vals: raw }, { name: "7-day average", kind: "line", color: "var(--accent)", vals: avg }],
       empty: "Your weigh-ins and the 7-day average line appear here.",
     });
@@ -890,16 +898,20 @@
     const kcalMap = new Map(), protMap = new Map(), stepMap = new Map();
     steps14.forEach((d) => { if (foodsOf(d).length) { const x = totalsOf(d); kcalMap.set(d, x.kcal); protMap.set(d, x.p); } if (day(d).steps > 0) stepMap.set(d, day(d).steps); });
     const goalSteps = stepGoal();
+    const stepGap = avgSteps ? Math.round((avgSteps - goalSteps) / 100) * 100 : null;
+    const stepNote = stepGap == null ? `<span class="t-d">goal ${fmt(goalSteps)}</span>`
+      : stepGap < 0 ? `<span class="t-d warn">${fmt(-stepGap)} below goal</span>`
+      : `<span class="t-d good">${stepGap ? fmt(stepGap) + " over goal" : "on goal"}</span>`;
     const tile = (l, v, u, d) => `<div class="tile"><span class="t-l">${l}</span><span class="t-v">${v}${u ? `<small> ${u}</small>` : ""}</span>${d || ""}</div>`;
     return `
     <div class="tiles">
       ${tile("Weight, 7-day avg", avgW ? fmt(avgW, 1) : "–", "kg", avgW && prevW ? deltaLine(avgW - prevW, "vs last week", true) : `<span class="t-d">weigh in daily</span>`)}
       ${tile("Calories, 7-day avg", avgN ? fmt(avgN.kcal) : "–", "kcal", `<span class="t-d">target ${fmt(t.kcal)}</span>`)}
       ${tile("Protein, 7-day avg", avgN ? fmt(avgN.p) : "–", "g", `<span class="t-d ${avgN && avgN.p >= t.p * 0.9 ? "good" : ""}">target ${fmt(t.p)} g</span>`)}
-      ${tile("Steps, 7-day avg", avgSteps ? fmt(avgSteps) : "–", "", `<span class="t-d">goal ${fmt(goalSteps)}</span>`)}
+      ${tile("Steps, 7-day avg", avgSteps ? fmt(avgSteps) : "–", "", stepNote)}
     </div>
     <section class="card"><div class="card-h"><h2>Fat-loss rate</h2>${rate.cls ? `<span class="chip ${rate.cls}">${esc(rate.short)}</span>` : ""}</div><p>${esc(rate.msg)}</p></section>
-    <section class="card"><div class="card-h"><h2>Weight</h2><small>Last 60 days</small></div>${weightChart(60)}</section>
+    <section class="card"><div class="card-h"><h2>Weight</h2><small>${weightSince(60)}</small></div>${weightChart(60)}</section>
     <section class="card"><div class="card-h"><h2>Calories</h2><small>Last 14 days, logged days only</small></div>${chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--accent)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })}</section>
     <section class="card"><div class="card-h"><h2>Protein</h2><small>Last 14 days</small></div>${chart("prot", { label: "Protein eaten per day", dates: steps14, unit: "g", zero: true, target: t.p, series: [{ name: "Protein", kind: "bar", color: "var(--c-p)", vals: protMap }], empty: "Log food and your daily protein appears here." })}</section>
     <section class="card"><div class="card-h"><h2>Steps</h2><small>Last 14 days</small></div>${chart("steps", { label: "Steps per day", dates: steps14, unit: "steps", zero: true, target: goalSteps, series: [{ name: "Steps", kind: "bar", color: "var(--c-c)", vals: stepMap }], empty: "Enter your steps on Today and they appear here." })}</section>
@@ -1041,7 +1053,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 34; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 35; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -2009,7 +2021,7 @@
     const box = $("#lock");
     box.hidden = false;
     box.innerHTML = `<form class="lock-card" id="lock-form" novalidate>
-      <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 17.5h15"/><path d="M6.5 17.5V12a5.5 5.5 0 0 1 11 0v5.5"/><path d="M12 4v2.5"/><path d="M10 20.5h4"/></svg>Beach Body</div>
+      <div class="brand"><svg viewBox="10 22 80 56" aria-hidden="true"><rect y="37" width="100" height="26" fill="#d3221b"/><rect y="37" width="100" height="2" fill="#e3ad2b"/><rect y="61" width="100" height="2" fill="#e3ad2b"/><path d="M39 24H61L76 39V61L61 76H39L24 61V39Z" fill="#e3ad2b"/><path d="M42 30H58L70 42V58L58 70H42L30 58V42Z" fill="none" stroke="#141210" stroke-width="2"/><path fill="#141210" fill-rule="evenodd" d="M0 0H7C9.8 0 11 1.8 11 4.6V7C11 8.4 10.4 9.4 9.4 10C10.5 10.6 11 11.8 11 13.3V15.4C11 18.2 9.8 20 7 20H0ZM3.6 3.5H6C6.9 3.5 7.3 3.9 7.3 4.8V7C7.3 7.9 6.9 8.3 6 8.3H3.6ZM3.6 11.7H6.2C7.1 11.7 7.5 12.1 7.5 13V15.2C7.5 16.1 7.1 16.5 6.2 16.5H3.6Z" transform="translate(38 40)"/><path fill="#141210" fill-rule="evenodd" d="M0 0H7C9.8 0 11 1.8 11 4.6V7C11 8.4 10.4 9.4 9.4 10C10.5 10.6 11 11.8 11 13.3V15.4C11 18.2 9.8 20 7 20H0ZM3.6 3.5H6C6.9 3.5 7.3 3.9 7.3 4.8V7C7.3 7.9 6.9 8.3 6 8.3H3.6ZM3.6 11.7H6.2C7.1 11.7 7.5 12.1 7.5 13V15.2C7.5 16.1 7.1 16.5 6.2 16.5H3.6Z" transform="translate(51 40)"/></svg>Beach Body</div>
       <div class="rope" aria-hidden="true"></div>
       <p class="muted">${a.offline ? "Connect to the internet once to unlock Beach Body on this device." : "This is a private app. Enter the passcode to open it on this device."}</p>
       ${a.offline ? "" : `<label class="vh" for="lock-pass">Passcode</label>
