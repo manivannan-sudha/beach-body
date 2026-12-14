@@ -1,6 +1,6 @@
 // Offline support. App files: network first (fresh when online, cached copy when not).
 // Fonts from Google: cache first. Cloud sync (POST to Supabase) passes straight through.
-const CACHE = "beachbody-v33";
+const CACHE = "beachbody-v34";
 const SHELL = ["./", "index.html", "app.js", "foods.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"];
 const CDN_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];

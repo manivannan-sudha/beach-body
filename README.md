@@ -10,10 +10,13 @@ A passcode keeps other people out of the app: each device asks for it once. `acc
 
 ## Features
 
+- **Today:** a fight-camp poster with calories left, the weeks until fight night (the goal date in Settings), and protein, carbs, fat and fiber against target. It turns black when you go over and gets an On target stamp when calories and protein land. Gym and skincare tick with a marker. A weekly check-in reminder shows up when the last one is a week old, the weight box shows your 7-day average and its change, and steps and water have progress bars.
+- **Fill the gaps:** under micronutrients, the two biggest gaps today, each with a one-tap suggestion from foods you have logged in the last 60 days, at your usual portion.
+
 - **Dishes:** in Add food, tap Dish, add ingredients with grams or ml, set servings, and save. It lands in My Foods as "1 serving", so logging one serving adds that share of the nutrition.
 - **Food:** instant, offline search across a built-in list of South Indian and other Indian foods, raw proteins, fruit, juices, nuts, protein powders and air fryer dishes, plus your saved foods, saved meals and recent items. Each food has one entry. South Indian dishes are computed from standard home recipes (ingredient grams, oil absorbed when fried, cooked weight) using IFCT 2017 and USDA ingredient values, so values are per 100 g as eaten. Macros plus 12 micronutrients per day.
 - **Voice logging:** say "dinner chicken breast 100 grams, 1 chapati, snacks 1 black coffee" and the phone splits it into meals, foods and amounts from the food list (no AI), for a quick check before adding.
-- **Training:** Hevy workouts pasted from their web page (read on the device, no AI), cardio logging, and a Sunday-to-Saturday week view with a colored mark per day for gym, cardio, steps, food on target and skincare. Every exercise gets its own history, chart and PRs (heaviest weight, estimated 1RM, most reps, longest hold), worked out from the saved workouts.
+- **Training:** gym and skincare checks, cardio logging (runs, rides, walks), and a Sunday-to-Saturday camp wall where finished days are crossed off, with a mark per day for gym, cardio, steps, food on target and skincare. Lifting lives in Hevy; Claude reads it there.
 - **Body:** daily weight with a 7-day average, weekly measurements in inches with a US Navy body fat estimate, and front/side/back progress photos with side-by-side comparison.
 - **Trends:** 7-day averages, calories, protein, steps and weight charts, a weekly fat-loss rate check, and average micronutrients.
 - **Cloud sync:** a copy in your own Supabase database, read there for analysis; target changes made there come back to the phone.

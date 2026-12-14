@@ -42,7 +42,6 @@
   const fmtDate = (s, o) => parseISO(s).toLocaleDateString("en-IN", o || { weekday: "short", day: "numeric", month: "short" });
   const DOW_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const DOW_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
   // ---------- constants ----------
   const MICROS = [
@@ -71,7 +70,7 @@
   ];
   const POSES = ["front", "side", "back"];
   // Only general defaults: age, height, weight and calorie target come from Settings on each device.
-  const DEFAULT_PROFILE = { name: "", sex: "male", age: null, heightCm: null, weightKg: null, goalKg: null, goalBf: null, goalBelly: null, goalText: "", foodNotes: "", trainNotes: "", activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: {} };
+  const DEFAULT_PROFILE = { name: "", sex: "male", age: null, heightCm: null, weightKg: null, goalKg: null, goalBf: null, goalBelly: null, goalDate: null, goalText: "", foodNotes: "", trainNotes: "", activity: 1.55, deficit: 20, proteinMax: 120, stepGoal: 6000, override: {} };
 
   const svg = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const I = {
@@ -84,7 +83,6 @@
     check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
     trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
     mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>'),
-    trophy: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1a3 3 0 0 0 3 3M16 6h3v1a3 3 0 0 1-3 3M12 13v4M8.5 20h7M10 17h4"/>'),
   };
 
   // ---------- state ----------
@@ -494,68 +492,107 @@
       <button class="icon-btn" data-act="day" data-n="1" aria-label="Next day">${I.right}</button>
     </div>
     ${isToday && coachPlan() && coachPlan().message ? `<div class="note"><b>Coach plan${coachPlan().until ? " until " + esc(fmtDate(coachPlan().until, { day: "numeric", month: "short" })) : ""}.</b> ${esc(coachPlan().message)}</div>` : ""}
+    ${checkinDue(d)}
     ${S.loaded && t.estimated ? `<div class="note warn spread"><span>Add your height and weight to get your own calorie and macro targets. Until then the log uses 2,100 kcal and 120 g protein.</span><button class="btn small primary" data-act="settings">Set targets</button></div>` : ""}
-    <section class="hero" aria-label="Calories and macros">
-      ${dial(tot.kcal, t.kcal)}
-      <div class="macros">
+    ${poster(d, t, tot)}
+    ${trainingCard(d)}
+    ${quickCard(d)}
+    ${foodCard(d)}
+    ${microCard(tot, "Micronutrients", isToday ? "Today" : fmtDate(d), isToday ? gapTips(d) : "")}`;
+  }
+
+  // Due once the last check-in with any measurement or photo is a week old. "Later" hides it until tomorrow.
+  function checkinDue(d) {
+    if (d !== today() || !S.loaded || lsGet("beachbody.checkinLater") === d) return "";
+    const done = Object.keys(S.col.measures).filter((k) => { const m = S.col.measures[k]; return m && (MEAS.some((x) => num(m[x.k]) != null) || (isObj(m.photos) && Object.keys(m.photos).length)); }).sort();
+    const last = done[done.length - 1];
+    if (last && last > addDays(d, -7)) return "";
+    const ago = last ? Math.round((parseISO(d) - parseISO(last)) / 864e5) : 0;
+    const when = last ? `Last one ${esc(fmtDate(last, { day: "numeric", month: "short" }))}, ${ago >= 14 ? Math.floor(ago / 7) + " weeks" : ago + " days"} ago.` : "No check-in yet.";
+    return `<div class="note due"><span><b>Weekly check-in due.</b> ${when} Tape measurements and front, side and back photos.</span><div class="row"><button class="btn small primary" data-act="checkin-go">Check in</button><button class="btn small" data-act="checkin-later">Later</button></div></div>`;
+  }
+
+  // Foods you already eat that close today's biggest micronutrient gaps. Gaps rank by today's share of the
+  // target averaged with last week's; the suggestion is the logged food (last 60 days, at your usual portion)
+  // with the most of that nutrient per calorie, if one portion gives at least a tenth of the target.
+  let GAP_PICKS = [];
+  function gapTips(d) {
+    const tot = totalsOf(d), from = addDays(d, -60), byName = new Map();
+    Object.keys(S.col.days).filter((x) => x >= from && x <= d).forEach((x) => foodsOf(x).forEach((e) => {
+      if (!(e.g > 0) || !e.n) return;
+      const k = String(e.name).toLowerCase(), r = byName.get(k) || { name: e.name, per100: scaleN(e.n, 100 / e.g), gs: [] };
+      r.gs.push(e.g); byName.set(k, r);
+    }));
+    const usual = Array.from(byName.values()).map((r) => { const gs = r.gs.slice().sort((a, b) => a - b); return Object.assign(r, { g: Math.round(gs[Math.floor(gs.length / 2)]) }); });
+    const week = Array.from({ length: 7 }, (_, i) => addDays(d, -i - 1)).filter((x) => foodsOf(x).length);
+    const wk = week.length ? scaleN(week.reduce((a, x) => addN(a, totalsOf(x)), zeroN()), 1 / week.length) : null;
+    const gaps = MICROS.filter((m) => m.min && (tot[m.k] || 0) < m.min * 0.8).map((m) => {
+      const now = (tot[m.k] || 0) / m.min, avg = wk ? (wk[m.k] || 0) / m.min : now;
+      const best = usual.map((f) => ({ f, amt: (f.per100[m.k] * f.g) / 100, kcal: Math.max((f.per100.kcal * f.g) / 100, 25) }))
+        .filter((x) => x.amt >= m.min * 0.1).sort((a, b) => b.amt / b.kcal - a.amt / a.kcal)[0];
+      return { m, now, score: (now + avg) / 2, best };
+    }).sort((a, b) => a.score - b.score);
+    const show = gaps.filter((g) => g.best).slice(0, 2);
+    const none = gaps.find((g) => !g.best);
+    if (show.length < 2 && none) show.push(none);
+    if (!show.length) return "";
+    GAP_PICKS = show.map((g) => g.best && g.best.f);
+    return `<div class="gaps"><h3>Fill the gaps</h3>${show.map((g, i) => `<div class="gap"><span class="gap-n">${g.m.label}<b>${fmt(g.now * 100)}%</b></span>${g.best
+      ? `<button class="chip add" data-act="gaptip" data-i="${i}">${I.plus}${esc(g.best.f.name)} ${fmt(g.best.f.g)} g<small>+${fmtMicro(g.best.amt)} ${g.m.unit}</small></button>`
+      : `<span class="muted">None of your usual foods has much ${g.m.label.toLowerCase()}.</span>`}</div>`).join("")}</div>`;
+  }
+
+  // Fight night (profile.goalDate) is the date the goal is due. The poster counts down to it, in weeks and then in days.
+  function fightLine(d) {
+    const p = prof(), kg = num(p.goalKg), g = /^\d{4}-\d{2}-\d{2}$/.test(p.goalDate || "") ? p.goalDate : null;
+    const left = kg ? `Fight weight ${fmt(kg, 1)} kg` : g ? `Fight night ${esc(fmtDate(g, { day: "numeric", month: "short" }))}` : "Camp";
+    if (!g) return { left, right: `<button data-act="settings">Set fight night</button>` };
+    const days = Math.round((parseISO(g) - parseISO(d)) / 864e5);
+    if (days < 0) return { left, right: `<button data-act="settings">Set a new fight night</button>` };
+    const out = days === 0 ? "Fight night" : days < 14 ? `${days} day${days === 1 ? "" : "s"} out` : `${Math.floor(days / 7)} weeks out`;
+    return { left, right: `<span class="out">${out}</span>` };
+  }
+
+  // The day's poster: kcal left as the headline on the red bill, fight night counting down along the top, the macros on paper below.
+  // Going over turns the bill black; landing on target (see foodOnTarget) gets the gold stamp.
+  function poster(d, t, tot) {
+    const eaten = tot.kcal, target = t.kcal, left = Math.round(target - eaten), over = left < 0, good = foodOnTarget(d), f = fightLine(d);
+    return `<section class="poster" aria-label="Calories and macros">
+      <div class="bill${over ? " over" : ""}">
+        <div class="bill-top"><span>${f.left}</span>${f.right}</div>
+        <div class="bill-num" role="img" aria-label="${fmt(Math.abs(left))} kcal ${over ? "over" : "left"}"><b class="kc">${fmt(Math.abs(left))}</b><span class="kl">kcal<br>${over ? "over" : "left"}</span></div>
+        <div class="bill-sub">${fmt(eaten)} eaten of ${fmt(target)}</div>
+        ${good ? `<span class="stamp">On target</span>` : ""}
+      </div>
+      <div class="tape">
         ${macroRow("Protein", tot.p, t.p, "var(--c-p)")}
         ${macroRow("Carbs", tot.c, t.c, "var(--c-c)")}
         ${macroRow("Fat", tot.f, t.f, "var(--c-f)")}
         ${macroRow("Fiber", tot.fib, t.fib, "var(--c-fib)")}
       </div>
-    </section>
-    ${trainingCard(d)}
-    ${quickCard(d)}
-    ${foodCard(d)}
-    ${microCard(tot, "Micronutrients", isToday ? "Today" : fmtDate(d))}`;
+    </section>`;
   }
 
-  function dial(eaten, target) {
-    const frac = target > 0 ? eaten / target : 0;
-    const over = eaten > target;
-    const shown = Math.min(frac, 1);
-    const R = 80, C = 2 * Math.PI * R;
-    let ticks = "";
-    for (let i = 0; i < 60; i++) {
-      const a = (i / 60) * 2 * Math.PI - Math.PI / 2;
-      const long = i % 5 === 0;
-      const ra = long ? 88 : 92, rb = 98;
-      const on = shown > 0 && i / 60 < shown;
-      ticks += `<line class="tick${on ? (over ? " over" : " on") : ""}" x1="${(100 + ra * Math.cos(a)).toFixed(2)}" y1="${(100 + ra * Math.sin(a)).toFixed(2)}" x2="${(100 + rb * Math.cos(a)).toFixed(2)}" y2="${(100 + rb * Math.sin(a)).toFixed(2)}" stroke-width="${long ? 2.2 : 1.2}"/>`;
-    }
-    const ha = shown * 2 * Math.PI - Math.PI / 2;
-    const left = Math.round(target - eaten);
-    return `<div class="dial"><svg viewBox="0 0 200 200" role="img" aria-label="${fmt(eaten)} of ${fmt(target)} kcal eaten">
-      ${ticks}
-      <circle class="track" cx="100" cy="100" r="${R}" fill="none" stroke-width="9"/>
-      ${shown > 0 ? `<circle class="arc${over ? " over" : ""}" cx="100" cy="100" r="${R}" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * shown).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"/>` : ""}
-      <circle class="hand" cx="${(100 + R * Math.cos(ha)).toFixed(1)}" cy="${(100 + R * Math.sin(ha)).toFixed(1)}" r="6.5" style="stroke:var(--surface)" stroke-width="2.5"/>
-      <text class="lbl" x="100" y="72" text-anchor="middle">${over ? "kcal over" : "kcal left"}</text>
-      <text class="big" x="100" y="115" text-anchor="middle">${fmt(Math.abs(left))}</text>
-      <text class="sub" x="100" y="139" text-anchor="middle">${fmt(eaten)} / ${fmt(target)}</text>
-    </svg></div>`;
-  }
-
+  // Past the target the bar stays full and takes a hatch, so "over" reads without colour.
   function macroRow(label, v, t, color) {
     const pct = t > 0 ? Math.min(100, (v / t) * 100) : 0;
-    return `<div class="mrow"><div class="mrow-top"><span class="mlabel"><i style="background:${color}"></i>${label}</span><span class="mval"><b>${fmt(v)}</b> / ${fmt(t)} g</span></div><div class="track"><div class="fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div></div>`;
+    return `<div class="mrow"><span class="mlabel">${label}</span><div class="track" aria-hidden="true"><div class="fill${t > 0 && v > t ? " over" : ""}" style="width:${pct.toFixed(1)}%;background-color:${color}"></div></div><span class="mval"><b>${fmt(v)}</b> / ${fmt(t)} g</span></div>`;
   }
 
-  // What was trained on this day: Hevy workouts and cardio. No plan is set for now.
+  // The day's gym and skincare checks, and any cardio. Lifting is logged in Hevy, which Claude reads directly.
+  const MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="mk" d="M4 13.5 9.5 19 20.5 5"/></svg>`;
+  let freshCheck = null, freshTimer = 0;
+  function tickBtn(k, label, on) {
+    return `<button class="tick-btn${on ? " on" : ""}${on && freshCheck === k ? " fresh" : ""}" data-act="check" data-k="${k}" aria-pressed="${on}"><span class="box">${MARK}</span>${label}</button>`;
+  }
   function trainingCard(d) {
     const wo = workoutsOn(d), checks = day(d).checks || {};
-    const gymChip = wo.length ? `<span class="chip good">${I.check}Gym done</span>`
-      : checks.gym ? `<button class="chip good" data-act="check" data-k="gym">${I.check}Gym done</button>`
-      : `<button class="chip" data-act="check" data-k="gym">Mark gym done</button>`;
-    const skinChip = checks.skin ? `<button class="chip good" data-act="check" data-k="skin">${I.check}Skincare done</button>`
-      : `<button class="chip" data-act="check" data-k="skin">Mark skincare done</button>`;
+    const gym = wo.length ? `<span class="tick-btn on"><span class="box">${MARK}</span>Gym<span class="vh">, done in Hevy</span></span>` : tickBtn("gym", "Gym", !!checks.gym);
     return `<section class="card">
-      <div class="card-h"><h2>Training</h2><span class="eyebrow">${DOW_LONG[dow(d)]}</span></div>
-      ${wo.length || cardioOf(d).length ? "" : `<p class="muted">Nothing logged yet. Paste a Hevy workout or log a walk, run or ride.</p>`}
-      ${workoutList(wo)}
+      <div class="card-h"><h2>Training</h2><small>${DOW_LONG[dow(d)]}</small></div>
       ${cardioList(d)}
-      <div class="spread"><div class="chips">${gymChip}${skinChip}</div>
-        <div class="row"><button class="btn small" data-act="hevy">Paste from Hevy</button><button class="btn small" data-act="cardio">Log cardio</button></div>
+      <div class="spread"><div class="ticks">${gym}${tickBtn("skin", "Skincare", !!checks.skin)}</div>
+        <div class="row"><button class="btn small" data-act="cardio">${I.plus}Log cardio</button></div>
       </div>
     </section>`;
   }
@@ -565,16 +602,6 @@
     const p = c.min / c.km, m = Math.floor(p), s = Math.round((p - m) * 60);
     return `${m}:${pad(s === 60 ? 0 : s)} /km`;
   }
-  // The day's workouts with their size and any PRs; tapping one opens the Workouts list.
-  function workoutList(wo) {
-    if (!wo.length) return "";
-    const st = exerciseStats();
-    return `<ul class="items">${wo.map((w) => {
-      const exs = w.exercises || [], sets = exs.reduce((s, e) => s + (e.sets || []).length, 0);
-      const pr = Object.keys(st.prs[w.id] || {}).map((k) => st.byKey.get(k).name);
-      return `<li class="item" data-act="tab" data-tab="train" data-sub="hevy" role="button" tabindex="0"><div class="nm">${esc(w.title || "Workout")}<small>${exs.length} exercise${exs.length === 1 ? "" : "s"} · ${sets} sets · ${fmt(w.volumeKg != null ? w.volumeKg : volumeOf(exs))} kg${pr.length ? " · PR: " + esc(pr.join(", ")) : ""}</small></div>${pr.length ? `<span class="chip good">${I.trophy}${pr.length} PR${pr.length === 1 ? "" : "s"}</span>` : "<span></span>"}<span></span></li>`;
-    }).join("")}</ul>`;
-  }
   function cardioList(d) {
     const list = cardioOf(d);
     if (!list.length) return "";
@@ -582,11 +609,13 @@
   }
 
   function quickCard(d) {
-    const dd = day(d);
+    const dd = day(d), goal = stepGoal();
+    const a7 = num(dd.weight) != null ? avgWeight(d) : null, p7 = a7 != null ? avgWeight(addDays(d, -7)) : null;
+    const bar = (v, g, c) => `<span class="qbar" aria-hidden="true"><i style="width:${Math.min(100, ((v || 0) / g) * 100).toFixed(1)}%;background:${c}"></i></span>`;
     return `<section class="card"><div class="quick">
-      <label class="q" for="q-weight">Weight<div class="inp-u"><input id="q-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div></label>
-      <label class="q" for="q-steps"><span>Steps <small>goal ${fmt(stepGoal())}</small></span><input id="q-steps" type="number" inputmode="numeric" step="100" min="0" data-field="steps" value="${dd.steps == null ? "" : dd.steps}" placeholder="–"></label>
-      <div class="q"><span>Water <small>goal 3.5 L</small></span><div class="water"><button data-act="water" data-n="-250" aria-label="Remove 250 ml">−</button><b>${fmt((dd.water || 0) / 1000, 2)} L</b><button data-act="water" data-n="250" aria-label="Add 250 ml">+</button></div></div>
+      <label class="q" for="q-weight">Weight<div class="inp-u"><input id="q-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div>${a7 != null ? `<small class="q-note">7-day ${fmt(a7, 1)}${p7 != null ? ` · ${signed(a7 - p7, 1)} wk` : ""}</small>` : ""}</label>
+      <label class="q" for="q-steps"><span>Steps <small>goal ${fmt(goal)}</small></span><input id="q-steps" type="number" inputmode="numeric" step="100" min="0" data-field="steps" value="${dd.steps == null ? "" : dd.steps}" placeholder="–">${bar(dd.steps, goal, dd.steps >= goal ? "var(--gold)" : "var(--c-fib)")}</label>
+      <div class="q"><span>Water <small>goal 3.5 L</small></span><div class="water"><button data-act="water" data-n="-250" aria-label="Remove 250 ml">−</button><b>${fmt((dd.water || 0) / 1000, 2)} L</b><button data-act="water" data-n="250" aria-label="Add 250 ml">+</button></div>${bar(dd.water, 3500, dd.water >= 3500 ? "var(--gold)" : "var(--c-c)")}</div>
       <label class="q" for="q-sleep">Sleep<div class="inp-u"><input id="q-sleep" type="number" inputmode="decimal" step="0.5" min="0" max="16" data-field="sleep" value="${dd.sleep == null ? "" : dd.sleep}" placeholder="–"><em>h</em></div></label>
     </div></section>`;
   }
@@ -612,10 +641,8 @@
       if (k === "other" && !list.length) return "";
       const sum = list.reduce((a, e) => addN(a, e.n), zeroN());
       const canCopy = !list.length && yItems.some((e) => e.meal === k);
-      return `<div class="meal"><div class="meal-h"><h3>${label}</h3><span class="sum">${list.length ? `${fmt(sum.kcal)} kcal · ${fmt(sum.p)} g protein` : ""}</span>
-        ${canCopy ? `<button class="link" data-act="copymeal" data-meal="${k}">Same as yesterday</button>` : ""}
-        ${list.length ? `<button class="link" data-act="savemeal-open" data-meal="${k}">Save meal</button>` : ""}
-        <button class="icon-btn" data-act="addfood" data-meal="${k}" aria-label="Add to ${label}">${I.plus}</button></div>
+      return `<div class="meal"><div class="meal-h"><div class="meal-t"><h3>${label}</h3>${list.length ? `<span class="sum">${fmt(sum.kcal)} kcal · ${fmt(sum.p)} g protein</span>` : ""}</div>
+        <div class="meal-a">${canCopy ? `<button class="link" data-act="copymeal" data-meal="${k}">Same as yesterday</button>` : ""}${list.length ? `<button class="link" data-act="savemeal-open" data-meal="${k}">Save</button>` : ""}<button class="icon-btn" data-act="addfood" data-meal="${k}" aria-label="Add to ${label}">${I.plus}</button></div></div>
         ${list.length ? `<ul class="items">${list.map(itemRow).join("")}</ul>` : ""}
       </div>`;
     }).join("")}
@@ -624,23 +651,28 @@
   }
 
   const fmtMicro = (v) => (Math.abs(v) < 10 ? fmt(v, 1) : fmt(v));
-  function microCard(tot, title, sub) {
+  function microCard(tot, title, sub, tips) {
     return `<section class="card"><div class="card-h"><h2>${title}</h2><small>${esc(sub)}</small></div><div class="micros">${MICROS.map((m) => {
       const v = tot[m.k] || 0, tg = m.min || m.max, pct = tg ? (v / tg) * 100 : 0;
-      const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--good)" : "var(--accent)";
+      const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--gold)" : "var(--c-c)";
       return `<div class="mi"><div class="mi-top"><span>${m.label}</span><span>${fmtMicro(v)} / ${m.max ? "≤ " : ""}${fmtMicro(tg)} ${m.unit}</span></div><div class="track"><div class="fill" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div></div>`;
-    }).join("")}</div><small>Daily values for an adult man (ICMR and US DRI). Sugar, saturated fat and sodium are upper limits. All numbers are estimates.</small></section>`;
+    }).join("")}</div>${tips || ""}<small>Daily values for an adult man (ICMR and US DRI). Sugar, saturated fat and sodium are upper limits. All numbers are estimates.</small></section>`;
   }
 
   // ----- Train -----
   function viewTrain() {
-    const tabs = [["week", "Week"], ["hevy", "Workouts"], ["lifts", "Exercises"], ["cardio", "Cardio"]];
+    const tabs = [["week", "Week"], ["cardio", "Cardio"]];
     const sub = tabs.some(([k]) => k === S.ui.trainSub) ? S.ui.trainSub : "week";
     return `<div class="seg" role="group" aria-label="Training views">${tabs.map(([k, l]) => `<button data-act="trainsub" data-sub="${k}" aria-pressed="${sub === k}">${l}</button>`).join("")}</div>
-    ${sub === "hevy" ? trainHevy() : sub === "lifts" ? trainLifts() : sub === "cardio" ? trainCardio() : trainWeek()}`;
+    ${sub === "cardio" ? trainCardio() : trainWeek()}`;
   }
 
-  // A Sunday-to-Saturday week of what was logged: Hevy workouts (or "gym done") and cardio.
+  // Marker strokes for the camp wall: an X for a day that's done, a loose circle around today.
+  const XMARK = `<svg class="xm" viewBox="0 0 40 40" preserveAspectRatio="none" aria-hidden="true"><path d="M9 7c7 8 14 17 22 27M31 7c-7 9-14 18-22 27"/></svg>`;
+  const OMARK = `<svg class="xm" viewBox="0 0 40 40" preserveAspectRatio="none" aria-hidden="true"><path d="M22 4.5c9 .5 14 7 13 15.5S27 35.5 19 35 5 28 6 19.5 13 5 25 6.5"/></svg>`;
+  const crossedOff = (c) => c.d < today() && (foodsOf(c.d).length > 0 || HABITS.some((x) => c.h[x.k]));
+
+  // A Sunday-to-Saturday week of the daily habits and cardio.
   function trainWeek() {
     const sun = addDays(weekStartOf(today()), S.ui.trainWeek * 7);
     const days = Array.from({ length: 7 }, (_, i) => addDays(sun, i));
@@ -655,7 +687,7 @@
       <div class="spread"><div class="row"><button class="icon-btn" data-act="trainweek" data-n="-1" aria-label="Previous week">${I.left}</button><h2>${esc(label)}</h2><button class="icon-btn" data-act="trainweek" data-n="1" aria-label="Next week">${I.right}</button></div>
       ${S.ui.trainWeek ? `<button class="link" data-act="trainweek" data-n="0">This week</button>` : ""}</div>
       <small>${esc(fmtDate(sun, { weekday: "short", day: "numeric", month: "short" }))} – ${esc(fmtDate(days[6], { weekday: "short", day: "numeric", month: "short" }))}</small>
-      <div class="week">${cells.map((c) => `<button class="wd${c.d === today() ? " today" : ""}" data-act="gotoday" data-date="${c.d}" aria-label="${esc(fmtDate(c.d, { weekday: "long", day: "numeric", month: "short" }))}: ${esc(doneText(c))}"><span class="d1">${DOW_SHORT[dow(c.d)]}</span><span class="d2">${parseISO(c.d).getDate()}</span>${habitMarks(c.h)}</button>`).join("")}</div>
+      <div class="week">${cells.map((c) => `<button class="wd${c.d === today() ? " today" : ""}" data-act="gotoday" data-date="${c.d}" aria-label="${esc(fmtDate(c.d, { weekday: "long", day: "numeric", month: "short" }))}: ${esc(doneText(c))}"><span class="d1">${DOW_SHORT[dow(c.d)]}</span><span class="d2">${parseISO(c.d).getDate()}</span>${crossedOff(c) ? XMARK : c.d === today() ? OMARK : ""}${habitMarks(c.h)}</button>`).join("")}</div>
       <div class="habits">${HABITS.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${count(x.k)}/${past.length || 7}</b></span>`).join("")}</div>
       <small>Steps: ${fmt(stepGoal())}+ a day. Food: calories within 90–110% of your target and protein at 90%+. This week: ${fmt(cardioMin)} min cardio, ${steps.length ? fmt(steps.reduce((a, b) => a + b, 0) / steps.length) : "–"} steps a day on average.</small>
     </section>
@@ -665,117 +697,6 @@
       const gymOnly = !wo.length && c.h.gym ? "Gym" : "";
       return `<div class="dayrow" data-act="gotoday" data-date="${c.d}" role="button" tabindex="0"><div class="dn">${DOW_SHORT[dow(c.d)]}<small>${esc(fmtDate(c.d, { day: "numeric", month: "short" }))}</small></div><div class="ds">${done || gymOnly ? `<b>${[gymOnly, done].filter(Boolean).join(" · ")}</b>` : `<span class="muted">${c.d > today() ? "–" : "No training"}</span>`}</div>${c.d > today() ? "<span></span>" : habitMarks(c.h)}</div>`;
     }).join("")}</section>`;
-  }
-
-  function sortedWorkouts() {
-    return Object.keys(S.col.workouts).map((id) => Object.assign({ id }, S.col.workouts[id])).filter((w) => w.date)
-      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.t || 0) - (a.t || 0)));
-  }
-  const exKey = (n) => String(n || "").toLowerCase().replace(/\s+/g, " ").trim();
-  const topKg = (e) => Math.max(0, ...(e.sets || []).map((s) => Number(s.kg) || 0));
-  const volumeOf = (exs) => (exs || []).reduce((v, e) => v + (e.sets || []).reduce((s, x) => s + (Number(x.kg) || 0) * (Number(x.reps) || 0), 0), 0);
-  function setText(s) {
-    if (s.sec) return `${fmt(s.sec)} s`;
-    if (s.kg) return `${fmt(s.kg, 1)} × ${fmt(s.reps)}`;
-    if (s.reps) return `${fmt(s.reps)} reps`;
-    return esc(s.raw || "set");
-  }
-  // ----- Exercise history and PRs, worked out from the saved workouts (nothing extra is stored) -----
-  // Estimated 1RM uses the Epley formula, and only sets of 1–12 reps, where it holds up.
-  const e1rmOf = (kg, reps) => (kg > 0 && reps > 0 && reps <= 12 ? (reps === 1 ? kg : kg * (1 + reps / 30)) : 0);
-  const PR_KINDS = ["kg", "e1rm", "reps", "sec"]; // session volume is tracked as a best but not badged as a PR
-  function exerciseStats() {
-    const byKey = new Map(), prs = {};
-    sortedWorkouts().reverse().forEach((w) => {
-      (w.exercises || []).forEach((e) => {
-        const k = exKey(e.name);
-        if (!k) return;
-        let x = byKey.get(k);
-        if (!x) { x = { key: k, name: e.name, sessions: [], best: {} }; byKey.set(k, x); }
-        const s = { wid: w.id, date: w.date, title: w.title || "Workout", sets: e.sets || [], kg: 0, kgReps: 0, e1rm: 0, reps: 0, sec: 0, vol: 0, prs: [] };
-        s.sets.forEach((st) => {
-          const kg = Number(st.kg) || 0, reps = Number(st.reps) || 0, sec = Number(st.sec) || 0;
-          if (reps > 0 && kg > 0 && (kg > s.kg || (kg === s.kg && reps > s.kgReps))) { s.kg = kg; s.kgReps = reps; }
-          s.e1rm = Math.max(s.e1rm, e1rmOf(kg, reps));
-          if (!kg) s.reps = Math.max(s.reps, reps); // most reps only means something for bodyweight sets
-          s.sec = Math.max(s.sec, sec);
-          s.vol += kg * reps;
-        });
-        // A PR beats every earlier session of the same exercise, so the first session never counts as one.
-        ["kg", "e1rm", "reps", "sec", "vol"].forEach((kind) => {
-          const v = s[kind], b = x.best[kind];
-          if (!(v > 0)) return;
-          if (b && v <= b.v + 1e-9) {
-            // Same top weight for more reps: that set becomes the record, without a badge of its own.
-            if (kind === "kg" && v >= b.v - 1e-9 && s.kgReps > b.reps) Object.assign(b, { date: s.date, reps: s.kgReps });
-            return;
-          }
-          if (b && PR_KINDS.includes(kind)) s.prs.push(kind);
-          x.best[kind] = { v, date: s.date, reps: kind === "kg" ? s.kgReps : 0 };
-        });
-        if (s.prs.length) (prs[w.id] = prs[w.id] || {})[k] = s.prs;
-        x.sessions.push(s);
-      });
-    });
-    const last = (x) => x.sessions[x.sessions.length - 1].date;
-    const list = [...byKey.values()].sort((a, b) => (last(a) < last(b) ? 1 : last(a) > last(b) ? -1 : b.sessions.length - a.sessions.length));
-    return { list, byKey, prs };
-  }
-  function prText(s) {
-    const k = s.prs.includes("kg") ? "kg" : s.prs[0];
-    return k === "kg" ? `${fmt(s.kg, 1)} kg × ${fmt(s.kgReps)}` : k === "e1rm" ? `1RM ${fmt(s.e1rm, 1)} kg` : k === "reps" ? `${fmt(s.reps)} reps` : `${fmt(s.sec)} s`;
-  }
-  function exRow(e, w, all, st) {
-    const prev = all.find((x) => x.date < w.date && (x.exercises || []).some((pe) => exKey(pe.name) === exKey(e.name)));
-    let chip = "";
-    if (prev) {
-      const pe = prev.exercises.find((p) => exKey(p.name) === exKey(e.name));
-      const diff = topKg(e) - topKg(pe);
-      if (topKg(e) > 0) chip = diff > 0 ? `<span class="chip good">+${fmt(diff, 1)} kg</span>` : diff < 0 ? `<span class="chip warn">−${fmt(-diff, 1)} kg</span>` : `<span class="chip">same weight</span>`;
-    } else if (topKg(e) > 0) chip = `<span class="chip">first time</span>`;
-    const x = st.byKey.get(exKey(e.name)), s = x && x.sessions.find((ss) => ss.wid === w.id);
-    const pr = s && s.prs.length ? `<span class="chip good">${I.trophy}PR ${esc(prText(s))}</span>` : "";
-    return `<div class="ex"><button class="exn link" data-act="lift" data-k="${esc(exKey(e.name))}">${esc(e.name)}</button><span class="chips">${pr}${chip}</span><span class="sets">${(e.sets || []).map(setText).join(", ")}</span></div>`;
-  }
-  function trainHevy() {
-    const list = sortedWorkouts(), st = exerciseStats();
-    return `<section class="card"><div class="card-h"><h2>Workouts from Hevy</h2><button class="btn small" data-act="hevy">Paste from Hevy</button></div>
-      <p class="muted">After a workout, open its Hevy link in Chrome, select all the text, copy it, then tap Paste from Hevy. The phone reads it itself, with no AI. Each lift shows how it compares with last time and gets a badge when it's a PR. Tap a lift's name for its full history.</p>
-      ${list.length ? list.slice(0, 60).map((w) => {
-        const sets = (w.exercises || []).reduce((s, e) => s + (e.sets || []).length, 0);
-        const vol = w.volumeKg != null ? w.volumeKg : volumeOf(w.exercises);
-        const nPr = Object.keys(st.prs[w.id] || {}).length;
-        return `<details class="wo"><summary><div><div class="wo-t">${esc(w.title || "Workout")}</div><div class="wo-m">${esc(fmtDate(w.date))}${w.durationMin ? " · " + fmt(w.durationMin) + " min" : ""} · ${sets} sets · ${fmt(vol)} kg moved${nPr ? ` · ${nPr} PR${nPr === 1 ? "" : "s"}` : ""}</div></div>${I.right}</summary>
-          <div class="wo-body">${(w.exercises || []).map((e) => exRow(e, w, list, st)).join("")}
-            <div class="spread">${w.url ? `<a class="link" href="${esc(safeUrl(w.url))}" target="_blank" rel="noopener">Open in Hevy</a>` : "<span></span>"}<button class="btn small danger" data-act="delwo" data-id="${esc(w.id)}">Delete</button></div>
-          </div></details>`;
-      }).join("") : `<p class="empty">No workouts yet. Your first Hevy session shows up here with sets, weights and how they compare with last time.</p>`}
-    </section>`;
-  }
-
-  // Every lift ever logged, newest first, with recent PRs on top. Tapping one opens its history sheet.
-  function bestText(x) {
-    const b = x.best;
-    return b.kg ? `${fmt(b.kg.v, 1)}<small>kg best</small>` : b.reps ? `${fmt(b.reps.v)}<small>reps best</small>` : b.sec ? `${fmt(b.sec.v)}<small>sec best</small>` : "–";
-  }
-  function trainLifts() {
-    const st = exerciseStats();
-    if (!st.list.length) return `<section class="card"><div class="card-h"><h2>Exercises</h2><button class="btn small" data-act="hevy">Paste from Hevy</button></div><p class="empty">No lifts yet. Paste a Hevy workout and each exercise gets its own history and PRs here.</p></section>`;
-    const since = addDays(today(), -30), recent = [];
-    st.list.forEach((x) => x.sessions.forEach((s) => { if (s.prs.length && s.date >= since) recent.push({ x, s }); }));
-    recent.sort((a, b) => (a.s.date < b.s.date ? 1 : a.s.date > b.s.date ? -1 : 0));
-    const short = { day: "numeric", month: "short" };
-    return `<section class="card"><div class="card-h"><h2>Recent PRs</h2><small>last 30 days</small></div>
-      ${recent.length ? `<ul class="items">${recent.slice(0, 15).map(({ x, s }) => `<li class="item" data-act="lift" data-k="${esc(x.key)}" role="button" tabindex="0"><div class="nm">${esc(x.name)}<small>${esc(fmtDate(s.date, short))}</small></div><span class="chip good">${I.trophy}${esc(prText(s))}</span><span></span></li>`).join("")}</ul>`
-        : `<p class="muted">No PRs in the last 30 days yet. A lift shows up here the day you beat your best.</p>`}
-    </section>
-    <section class="card"><div class="card-h"><h2>Exercises</h2><small>${st.list.length} logged</small></div>
-      <ul class="items">${st.list.map((x) => {
-        const n = x.sessions.length, last = x.sessions[n - 1];
-        return `<li class="item" data-act="lift" data-k="${esc(x.key)}" role="button" tabindex="0"><div class="nm">${esc(x.name)}<small>${n} session${n === 1 ? "" : "s"} · last ${esc(fmtDate(last.date, short))}</small></div><div class="v">${bestText(x)}</div><span></span></li>`;
-      }).join("")}</ul>
-      <small>PRs count from your second session of a lift. Est. 1RM uses the Epley formula on sets of 12 reps or fewer.</small>
-    </section>`;
   }
 
   function allCardio() {
@@ -866,9 +787,9 @@
     let goalLine = "";
     if (goal && avg) {
       const losing = (first ? first.v : avg) >= goal, left = losing ? avg - goal : goal - avg;
-      goalLine = `<p class="goal-line">Goal <b>${fmt(goal, 1)} kg</b>: ${left > 0.05 ? `${fmt(left, 1)} kg to ${losing ? "lose" : "gain"}` : "reached"}</p>`;
+      goalLine = `<p class="goal-line">Fight weight <b>${fmt(goal, 1)} kg</b>: ${left > 0.05 ? `${fmt(left, 1)} kg to ${losing ? "cut" : "gain"}` : "made weight"}</p>`;
     }
-    return `<section class="card"><div class="card-h"><h2>Weight</h2><small>Every morning, after the toilet, before food</small></div>
+    return `<section class="card"><div class="card-h"><h2>Weigh-in</h2><small>Every morning, after the toilet, before food</small></div>
       <div class="grid3">
         <label class="q span-n" for="b-weight">Today<div class="inp-u"><input id="b-weight" type="number" inputmode="decimal" step="0.1" min="20" max="250" data-field="weight" data-date="${td}" value="${dd.weight == null ? "" : dd.weight}" placeholder="–"><em>kg</em></div></label>
         <div class="tile"><span class="t-l">7-day average</span><span class="t-v">${avg ? fmt(avg, 1) : "–"}<small> kg</small></span>${avg && prev ? deltaLine(avg - prev, "vs last week", true) : `<span class="t-d">needs a week of data</span>`}</div>
@@ -918,7 +839,7 @@
         const v = m.photos && m.photos[pose], src = Photos.url(v);
         return `<label class="ph" for="ph-${pose}">${v ? (src ? `<img src="${esc(src)}" alt="${cap(pose)} photo, ${esc(fmtDate(d))}">` : `<span>Loading…</span>`) + `<span class="tag">${cap(pose)}</span>` : `${I.camera}<span>Add ${pose}</span>`}</label><input id="ph-${pose}" class="vh" type="file" accept="image/*" data-file="photo" data-pose="${pose}">`;
       }).join("")}</div>
-      <small>Tap a photo to replace it. Photos stay on this phone only, so download a backup from Settings now and then.</small>
+      <small>Tap a photo to replace it.</small>
     </section>`;
   }
 
@@ -1109,38 +1030,9 @@
     if (!sh) return;
     if (sh.type === "food") grabFoodInputs(sh);
     const html = sh.type === "food" ? sheetFood(sh) : sh.type === "entry" ? sheetEntry(sh) : sh.type === "cardio" ? sheetCardio(sh)
-      : sh.type === "guide" ? sheetGuide() : sh.type === "hevy" ? sheetHevy(sh) : sh.type === "settings" ? sheetSettings(sh)
-      : sh.type === "savemeal" ? sheetSaveMeal(sh) : sh.type === "editfood" ? sheetEditFood(sh) : sh.type === "editmeal" ? sheetEditMeal(sh) : sh.type === "lift" ? sheetLift(sh) : "";
+      : sh.type === "guide" ? sheetGuide() : sh.type === "settings" ? sheetSettings(sh)
+      : sh.type === "savemeal" ? sheetSaveMeal(sh) : sh.type === "editfood" ? sheetEditFood(sh) : sh.type === "editmeal" ? sheetEditMeal(sh) : "";
     $("#sheet-panel").innerHTML = html;
-    if (sh.type === "lift") bindCharts($("#sheet-panel"));
-  }
-
-  // ----- exercise history sheet -----
-  function sheetLift(sh) {
-    const x = exerciseStats().byKey.get(sh.key);
-    if (!x) return `${head("Exercise")}<p class="empty">No sessions saved for this exercise.</p>`;
-    const b = x.best, short = { day: "numeric", month: "short" };
-    const tiles = [
-      b.kg && ["Heaviest", `${fmt(b.kg.v, 1)}<small> kg × ${fmt(b.kg.reps)}</small>`, b.kg.date],
-      b.e1rm && ["Best 1RM (est.)", `${fmt(b.e1rm.v, 1)}<small> kg</small>`, b.e1rm.date],
-      b.reps && ["Most reps", `${fmt(b.reps.v)}`, b.reps.date],
-      b.sec && ["Longest hold", `${fmt(b.sec.v)}<small> s</small>`, b.sec.date],
-      b.vol && ["Best session", `${fmt(b.vol.v)}<small> kg</small>`, b.vol.date],
-    ].filter(Boolean);
-    // One point per day: the best of that day's sessions.
-    const dates = [...new Set(x.sessions.map((s) => s.date))];
-    const byDay = (k) => new Map(dates.map((d) => [d, Math.max(...x.sessions.filter((s) => s.date === d).map((s) => s[k]))]).filter(([, v]) => v > 0));
-    const series = b.kg ? [{ name: "Top weight", kind: "line", color: "var(--accent)", vals: byDay("kg") }].concat(b.e1rm ? [{ name: "Est. 1RM", kind: "line", color: "var(--c-f)", vals: byDay("e1rm") }] : [])
-      : b.reps ? [{ name: "Most reps", kind: "line", color: "var(--accent)", vals: byDay("reps") }]
-      : b.sec ? [{ name: "Longest hold", kind: "line", color: "var(--accent)", vals: byDay("sec") }] : [];
-    const width = Math.max(260, Math.min(728, ($("#sheet-panel").clientWidth || 360) - 34));
-    const n = x.sessions.length;
-    return `${head(x.name)}
-      <p class="muted">${n} session${n === 1 ? "" : "s"} since ${esc(fmtDate(x.sessions[0].date))}</p>
-      ${tiles.length ? `<div class="tiles lift-tiles">${tiles.map(([l, v, d]) => `<div class="tile"><span class="t-l">${l}</span><span class="t-v">${v}</span><span class="t-d">${esc(fmtDate(d, short))}</span></div>`).join("")}</div>` : ""}
-      ${series.length ? chart("lift", { dates, series, unit: b.kg ? "kg" : b.reps ? "reps" : "s", dec: 1, label: `${x.name} over time`, width }) : ""}
-      <h3>History</h3>
-      <div class="stack">${x.sessions.slice().reverse().map((s) => `<div class="ex"><span class="exn">${esc(fmtDate(s.date, { weekday: "short", day: "numeric", month: "short" }))}<small> · ${esc(s.title)}</small></span><span class="chips">${s.prs.length ? `<span class="chip good">${I.trophy}PR ${esc(prText(s))}</span>` : ""}</span><span class="sets">${s.sets.map(setText).join(", ")}${s.e1rm ? ` · 1RM ≈ ${fmt(s.e1rm, 1)} kg` : ""}</span></div>`).join("")}</div>`;
   }
 
   // ----- food sheet -----
@@ -1149,7 +1041,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 33; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 34; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1579,86 +1471,6 @@
 
   function sheetGuide() { return head("Food guide") + nutritionGuide(); }
 
-  // ----- Hevy sheet -----
-  function parseLooseDate(l) {
-    const s = String(l).toLowerCase();
-    let m = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-    m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
-    if (m) return `${m[3]}-${pad(MONTHS.indexOf(m[1]) + 1)}-${pad(+m[2])}`;
-    m = s.match(/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})/);
-    if (m) return `${m[3]}-${pad(MONTHS.indexOf(m[2]) + 1)}-${pad(+m[1])}`;
-    return null;
-  }
-  // Reads two layouts with no AI: Hevy's text share ("Set 1: 20 kg x 10") and the text copied from a
-  // hevy.com/workout page ("1" / "50kg x 12 reps" under SETS / WEIGHT & REPS headings).
-  const HEVY_NOISE = /^(sets?|weight\s*&\s*reps|weight|reps|duration|volume|records?|best\b.*|download|copy link|share|follow(ers|ing)?|workouts|distance|time|rpe|\d+|[\d,.]+\s*(kg|lbs?)|to (follow|view)\b.*|explore more\b.*)$/i;
-  const hevyDuration = (s) => { const m = String(s).match(/^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?$/i); return m && (m[1] || m[2]) ? (+m[1] || 0) * 60 + (+m[2] || 0) : null; };
-  function hevySet(l) {
-    const w = l.match(/([+-]?\d+(?:[.,]\d+)?)\s*(kg|lbs?)\s*[x×*]\s*(\d+)/i);
-    if (w) { const kg = parseFloat(w[1].replace(",", ".")) * (/lb/i.test(w[2]) ? 0.4536 : 1); return { kg: Math.max(0, r1(kg)), reps: +w[3] }; }
-    const prefix = l.match(/^(?:set\s+\w{1,3}\s*:?\s*|w\s*:\s*)/i);
-    const rest = prefix ? l.slice(prefix[0].length) : l;
-    if (prefix || /^\d+\s*reps?$/i.test(l) || /^\d+:\d{2}$/.test(l)) {
-      const reps = rest.match(/^(\d+)\s*reps?\b/i), mmss = rest.match(/^(\d+):(\d{2})\b/), secs = rest.match(/^(\d+)\s*s(?:ec)?\b/i);
-      if (reps) return { kg: 0, reps: +reps[1] };
-      if (mmss) return { sec: +mmss[1] * 60 + +mmss[2] };
-      if (secs) return { sec: +secs[1] };
-      if (prefix) return { raw: l.slice(0, 40) };
-    }
-    return null;
-  }
-  function parseHevy(txt) {
-    const all = String(txt).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (!all.length) return null;
-    const lines = all.filter((l) => !/^@hevy/i.test(l));
-    let url = null, durationMin = null, pending = null, cur = null, title = null, date = null;
-    const di = lines.findIndex((l) => parseLooseDate(l));
-    if (di >= 0) {
-      date = parseLooseDate(lines[di]);
-      const next = lines[di + 1], after = lines[di + 2];
-      // Web page: the title comes right after the date. Text share: the title is the line before it.
-      if (next && !hevySet(next) && !HEVY_NOISE.test(next) && after && !hevySet(after) && !/^sets?$/i.test(after)) title = next;
-      else if (di > 0) title = lines[di - 1];
-    }
-    const exercises = [];
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      const u = l.match(/https?:\/\/\S*hevy\S*/i);
-      if (u) { url = u[0]; continue; }
-      if (i === di || l === title) continue;
-      if (/^duration$/i.test(l) && hevyDuration(lines[i + 1]) != null) { durationMin = hevyDuration(lines[++i]); continue; }
-      const inline = l.match(/^duration[:\s]+(.+)$/i);
-      if (inline && hevyDuration(inline[1].trim()) != null) { durationMin = hevyDuration(inline[1].trim()); continue; }
-      const set = hevySet(l);
-      if (set) {
-        if (pending) { cur = { name: pending.slice(0, 80), sets: [] }; exercises.push(cur); pending = null; }
-        if (cur) cur.sets.push(set);
-      } else if (!HEVY_NOISE.test(l)) pending = l;
-    }
-    return { title: String(title || lines[0]).slice(0, 80), date, url, durationMin, exercises: exercises.filter((e) => e.sets.length) };
-  }
-  function sheetHevy(sh) {
-    if (!sh.parsed) {
-      return `${head("Add a Hevy workout")}
-        <p class="muted">Open your Hevy workout link in Chrome, select all the text on the page, copy it, and paste it here. The phone reads it itself, with no AI.</p>
-        <textarea id="h-text" rows="9" placeholder="Afternoon workout&#10;Sep 14, 2026, 8:33 AM&#10;Chest Press (Machine)&#10;1&#10;50kg x 12 reps&#10;2&#10;50kg x 12 reps">${esc(sh.text || "")}</textarea>
-        ${sh.error ? `<p class="err">${esc(sh.error)}</p>` : ""}
-        ${sh.link ? `<a class="btn small" href="${esc(safeUrl(sh.link))}" target="_blank" rel="noopener">Open the workout</a>` : ""}
-        <div class="row end"><button class="btn primary" data-act="hevy-parse">Read workout</button></div>`;
-    }
-    const w = sh.parsed;
-    const sets = w.exercises.reduce((s, e) => s + e.sets.length, 0);
-    return `${head("Check the workout")}
-      <div class="grid3">
-        <label class="f" for="h-title">Name<input id="h-title" type="text" value="${esc(w.title || "Workout")}"></label>
-        <label class="f" for="h-date">Date<input id="h-date" type="date" value="${esc(w.date || today())}"></label>
-        <label class="f" for="h-dur">Duration<div class="inp-u"><input id="h-dur" type="number" min="0" value="${w.durationMin || ""}" placeholder="–"><em>min</em></div></label>
-      </div>
-      <p class="muted">${w.exercises.length} exercises · ${sets} sets · ${fmt(volumeOf(w.exercises))} kg moved</p>
-      <div class="stack">${w.exercises.map((e) => `<div class="ex"><span class="exn">${esc(e.name)}</span><span></span><span class="sets">${e.sets.map(setText).join(", ")}</span></div>`).join("")}</div>
-      <div class="row end"><button class="btn" data-act="hevy-back">Back</button><button class="btn primary" data-act="hevy-save">Save workout</button></div>`;
-  }
   // ----- edit saved food / meal -----
   function sheetEditFood(sh) {
     const f = myFoods()[sh.id];
@@ -1739,10 +1551,11 @@
       <div class="grid3">
         <label class="f" for="s-goal">Weight<div class="inp-u"><input id="s-goal" type="number" step="0.1" min="30" max="250" value="${p.goalKg == null ? "" : p.goalKg}" placeholder="–"><em>kg</em></div></label>
         <label class="f" for="s-gbf">Body fat<div class="inp-u"><input id="s-gbf" type="number" step="0.5" min="3" max="50" value="${p.goalBf == null ? "" : p.goalBf}" placeholder="–"><em>%</em></div></label>
-        <label class="f span-n" for="s-gbelly">Belly<div class="inp-u"><input id="s-gbelly" type="number" step="0.5" min="15" max="70" value="${p.goalBelly == null ? "" : p.goalBelly}" placeholder="–"><em>in</em></div></label>
+        <label class="f" for="s-gbelly">Belly<div class="inp-u"><input id="s-gbelly" type="number" step="0.5" min="15" max="70" value="${p.goalBelly == null ? "" : p.goalBelly}" placeholder="–"><em>in</em></div></label>
+        <label class="f" for="s-gdate">Fight night<input id="s-gdate" type="date" value="${esc(p.goalDate || "")}"></label>
       </div>
       <label class="f" for="s-gtext">What you're working towards<textarea id="s-gtext" rows="2" maxlength="300" placeholder="e.g. Lose fat, keep my strength, run a 5K">${esc(p.goalText || "")}</textarea></label>
-      <p class="muted">Each goal is optional. Weight shows how far you have to go and draws a goal line on the weight chart; body fat and belly appear in your check-in history.</p>
+      <p class="muted">Each goal is optional. Fight night is the date you're aiming for; Today counts down the weeks to it. Weight shows how far you have to go and draws a goal line on the weight chart; body fat and belly appear in your check-in history.</p>
 
       <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile and goals</button></div>
 
@@ -2014,7 +1827,13 @@
       if (y.length) addEntries(d, k, y.map((e) => ({ name: e.name, g: e.g, n: e.n, src: e.src })));
     },
     water(el) { const d = S.ui.date; patchDay(d, { water: Math.max(0, (day(d).water || 0) + +el.dataset.n) }); },
-    check(el) { const d = S.ui.date, k = el.dataset.k; patchDay(d, { checks: { [k]: !(day(d).checks && day(d).checks[k]) } }); },
+    check(el) {
+      const d = S.ui.date, k = el.dataset.k, on = !(day(d).checks && day(d).checks[k]);
+      freshCheck = on ? k : null;
+      clearTimeout(freshTimer);
+      freshTimer = setTimeout(() => { freshCheck = null; }, 700);
+      patchDay(d, { checks: { [k]: on } });
+    },
     cardio(el) { openSheet({ type: "cardio", date: el.dataset.date || S.ui.date, ctype: el.dataset.type || null }); },
     "cardio-save"() {
       const sh = S.sheet, type = val("c-type");
@@ -2028,40 +1847,15 @@
     guide() { openSheet({ type: "guide" }); },
     trainsub(el) { S.ui.trainSub = el.dataset.sub; remember(); render(); },
     trainweek(el) { const n = +el.dataset.n; S.ui.trainWeek = n === 0 ? 0 : S.ui.trainWeek + n; render(); },
+    "checkin-go"() { S.ui.tab = "body"; S.ui.bodyDate = today(); remember(); render(); window.scrollTo(0, 0); },
+    "checkin-later"() { lsSet("beachbody.checkinLater", today()); render(); },
+    gaptip(el) {
+      const f = GAP_PICKS[+el.dataset.i];
+      if (!f) return;
+      openSheet({ type: "food", meal: guessMeal(), mode: "search", date: S.ui.date, pick: { f: { id: "g:" + f.name, name: f.name, serving: { label: fmt(f.g) + " g", g: f.g }, per100: f.per100, aliases: "", recent: true }, qty: f.g, unit: "g" } });
+    },
     gotoday(el) { S.ui.date = el.dataset.date; S.ui.tab = "today"; remember(); render(); window.scrollTo(0, 0); },
     bodydate(el) { S.ui.bodyDate = el.dataset.date; render(); },
-    hevy() { openSheet({ type: "hevy" }); },
-    "hevy-parse"() {
-      const sh = S.sheet;
-      sh.text = val("h-text");
-      const w = parseHevy(sh.text);
-      const link = (sh.text.match(/https?:\/\/(?:www\.)?hevy\.com\/(?:workout|user)\/[\w-]+/i) || [])[0];
-      if (!w || !w.exercises.length) {
-        sh.link = link || null;
-        const profile = (link && /\/user\//i.test(link)) || /^\d+\s+sets?\s+\S/im.test(sh.text);
-        sh.error = profile ? "That's your Hevy profile. It only lists exercises from your latest workout, without weights or reps. Open the workout itself, then copy that page."
-          : link ? "A link on its own can't be read: Hevy only shows the sets on its own page. Open the workout below, select all the text on the page, copy it, and paste it here."
-          : "No sets found in that text. Paste the whole workout page, with lines like \"50kg x 12 reps\".";
-        renderSheet(); return;
-      }
-      sh.parsed = w; sh.error = null; sh.link = null; renderSheet();
-    },
-    "hevy-back"() { S.sheet.parsed = null; renderSheet(); },
-    "hevy-save"() {
-      const w = S.sheet.parsed;
-      const date = val("h-date") || today();
-      const hid = w.url && (w.url.match(/workout\/([A-Za-z0-9_-]+)/) || [])[1];
-      const doc = { date, title: val("h-title").trim() || w.title || "Workout", durationMin: num(val("h-dur")), exercises: w.exercises, volumeKg: r0(volumeOf(w.exercises)), url: w.url || null, src: "hevy-text", t: Date.now() };
-      // Same Hevy link, or same day and same volume: treat it as the same workout and update it.
-      const id = hid ? "hevy-" + hid : `w-${date}-${doc.volumeKg}`;
-      const existed = !!S.col.workouts[id];
-      Store.put("workouts", id, doc);
-      const nPr = Object.keys(exerciseStats().prs[id] || {}).length;
-      closeSheet();
-      toast(`${existed ? "Workout updated" : "Workout saved"}${nPr ? ` · ${nPr} new PR${nPr === 1 ? "" : "s"}` : ""}`);
-    },
-    delwo(el) { if (!armed(el)) return; Store.del("workouts", el.dataset.id); },
-    lift(el) { openSheet({ type: "lift", key: el.dataset.k }); },
     savemeasure() {
       const d = val("m-date") || S.ui.bodyDate || today();
       const patch = { date: d };
@@ -2077,7 +1871,7 @@
     saveprofile() {
       const p = {
         age: num(val("s-age")), heightCm: num(val("s-h")), weightKg: num(val("s-w")),
-        goalKg: num(val("s-goal")), goalBf: num(val("s-gbf")), goalBelly: num(val("s-gbelly")),
+        goalKg: num(val("s-goal")), goalBf: num(val("s-gbf")), goalBelly: num(val("s-gbelly")), goalDate: /^\d{4}-\d{2}-\d{2}$/.test(val("s-gdate")) ? val("s-gdate") : null,
         goalText: val("s-gtext").trim().slice(0, 300),
         sex: val("s-sex") || "male", activity: num(val("s-act")) || 1.55, deficit: num(val("s-def")) || 20, proteinMax: num(val("s-pmax")) || 120,
         stepGoal: num(val("s-steps")) || 6000,
@@ -2215,7 +2009,7 @@
     const box = $("#lock");
     box.hidden = false;
     box.innerHTML = `<form class="lock-card" id="lock-form" novalidate>
-      <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 12V5.5"/><path d="M12 3v1M21 12h-1M12 21v-1M3 12h1"/></svg>Beach Body</div>
+      <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 17.5h15"/><path d="M6.5 17.5V12a5.5 5.5 0 0 1 11 0v5.5"/><path d="M12 4v2.5"/><path d="M10 20.5h4"/></svg>Beach Body</div>
       <div class="rope" aria-hidden="true"></div>
       <p class="muted">${a.offline ? "Connect to the internet once to unlock Beach Body on this device." : "This is a private app. Enter the passcode to open it on this device."}</p>
       ${a.offline ? "" : `<label class="vh" for="lock-pass">Passcode</label>
