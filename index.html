@@ -44,7 +44,7 @@
   --bad: #c01d16;
   --bad-soft: #f8dad7;
   --c-p: #d3221b;
-  --c-c: #1f4fa8;
+  --c-c: #e8681a;
   --c-f: #e3ad2b;
   --c-fib: #3f3b35;
   --c-skin: #a8457f;
@@ -60,7 +60,7 @@
     --accent: #d3221b; --accent-ink: #ff6b60; --accent-soft: #3d1513; --on-accent: #ffffff;
     --gold: #f0bd45; --gold-soft: #3a2d0f; --bar: #0a0909; --bar-ink: #f3f0e9;
     --good: #f0bd45; --good-soft: #3a2d0f; --warn: #f0903a; --warn-soft: #3a220d; --bad: #ff5a50; --bad-soft: #3d1513;
-    --c-p: #e8423a; --c-c: #5b8ef0; --c-f: #f0bd45; --c-fib: #cdc7bb; --c-skin: #e07ab8; --dot: #6f6a61;
+    --c-p: #e8423a; --c-c: #f5873d; --c-f: #f0bd45; --c-fib: #cdc7bb; --c-skin: #e07ab8; --dot: #6f6a61;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 24px -14px rgba(0, 0, 0, .7);
     color-scheme: dark;
   }
@@ -71,7 +71,7 @@
   --accent: #d3221b; --accent-ink: #ff6b60; --accent-soft: #3d1513; --on-accent: #ffffff;
   --gold: #f0bd45; --gold-soft: #3a2d0f; --bar: #0a0909; --bar-ink: #f3f0e9;
   --good: #f0bd45; --good-soft: #3a2d0f; --warn: #f0903a; --warn-soft: #3a220d; --bad: #ff5a50; --bad-soft: #3d1513;
-  --c-p: #e8423a; --c-c: #5b8ef0; --c-f: #f0bd45; --c-fib: #cdc7bb; --c-skin: #e07ab8; --dot: #6f6a61;
+  --c-p: #e8423a; --c-c: #f5873d; --c-f: #f0bd45; --c-fib: #cdc7bb; --c-skin: #e07ab8; --dot: #6f6a61;
   --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 24px -14px rgba(0, 0, 0, .7);
   color-scheme: dark;
 }
@@ -154,7 +154,7 @@ small { font-size: 12.5px; color: var(--muted); }
 .chip { font-size: 12.5px; font-weight: 700; padding: 4px 10px; border-radius: 3px; background: var(--surface-2); color: var(--ink-2); border: 1.5px solid transparent; display: inline-flex; align-items: center; gap: 5px; }
 button.chip { min-height: 38px; padding: 7px 12px; font-size: 13.5px; }
 button.chip[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
-.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.good { background: var(--gold); color: #141210; }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
 .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .chip svg { width: 13px; height: 13px; }
@@ -271,7 +271,7 @@ hr.sep { border: 0; border-top: 2px solid var(--ink); margin: 4px 0; width: 100%
 .tile .t-v { font-size: 34px; line-height: 1; font-weight: 900; font-stretch: 62%; font-variant-numeric: tabular-nums; }
 .tile .t-v small { font-size: 13px; font-weight: 700; font-stretch: 100%; }
 .tile .t-d { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
-.t-d.good { color: var(--good); } .t-d.warn { color: var(--warn); } .t-d.bad { color: var(--bad); }
+.t-d.good { color: #141210; background: var(--gold); padding: 1px 6px; border-radius: 2px; align-self: flex-start; width: fit-content; } .t-d.warn { color: var(--warn); } .t-d.bad { color: var(--bad); }
 .goal-line { font-size: 14px; color: var(--ink-2); }
 .goal-line b { color: var(--ink); font-size: 19px; font-weight: 900; font-stretch: 62%; }
 

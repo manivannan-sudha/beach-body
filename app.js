@@ -654,7 +654,7 @@
   function microCard(tot, title, sub, tips) {
     return `<section class="card"><div class="card-h"><h2>${title}</h2><small>${esc(sub)}</small></div><div class="micros">${MICROS.map((m) => {
       const v = tot[m.k] || 0, tg = m.min || m.max, pct = tg ? (v / tg) * 100 : 0;
-      const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--gold)" : "var(--c-c)";
+      const color = m.max ? (pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--dot)") : pct >= 100 ? "var(--gold)" : "var(--c-fib)";
       return `<div class="mi"><div class="mi-top"><span>${m.label}</span><span>${fmtMicro(v)} / ${m.max ? "≤ " : ""}${fmtMicro(tg)} ${m.unit}</span></div><div class="track"><div class="fill" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div></div>`;
     }).join("")}</div>${tips || ""}<small>Daily values for an adult man (ICMR and US DRI). Sugar, saturated fat and sodium are upper limits. All numbers are estimates.</small></section>`;
   }
@@ -912,7 +912,7 @@
     </div>
     <section class="card"><div class="card-h"><h2>Fat-loss rate</h2>${rate.cls ? `<span class="chip ${rate.cls}">${esc(rate.short)}</span>` : ""}</div><p>${esc(rate.msg)}</p></section>
     <section class="card"><div class="card-h"><h2>Weight</h2><small>${weightSince(60)}</small></div>${weightChart(60)}</section>
-    <section class="card"><div class="card-h"><h2>Calories</h2><small>Last 14 days, logged days only</small></div>${chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--accent)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })}</section>
+    <section class="card"><div class="card-h"><h2>Calories</h2><small>Last 14 days, logged days only</small></div>${chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--gold)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })}</section>
     <section class="card"><div class="card-h"><h2>Protein</h2><small>Last 14 days</small></div>${chart("prot", { label: "Protein eaten per day", dates: steps14, unit: "g", zero: true, target: t.p, series: [{ name: "Protein", kind: "bar", color: "var(--c-p)", vals: protMap }], empty: "Log food and your daily protein appears here." })}</section>
     <section class="card"><div class="card-h"><h2>Steps</h2><small>Last 14 days</small></div>${chart("steps", { label: "Steps per day", dates: steps14, unit: "steps", zero: true, target: goalSteps, series: [{ name: "Steps", kind: "bar", color: "var(--c-c)", vals: stepMap }], empty: "Enter your steps on Today and they appear here." })}</section>
     ${avgN ? microCard(avgN, "Micronutrients", `Average of ${logged.length} logged day${logged.length > 1 ? "s" : ""}`) : ""}`;
@@ -1053,7 +1053,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 35; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 36; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
