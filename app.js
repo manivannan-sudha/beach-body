@@ -5,8 +5,6 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  // The Claude-hosted copy (an artifact) sets this; it keeps its data in the artifact's database instead of on the phone.
-  const CL = !!window.BB_ARTIFACT;
   const num = (v) => { if (v == null || v === "") return null; const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : null; };
   const r0 = (n) => Math.round(n);
   const r1 = (n) => Math.round(n * 10) / 10;
@@ -85,7 +83,6 @@
     run: svg('<circle cx="14.5" cy="4.5" r="1.8"/><path d="M8 21l3-6 3 2v4M6 12l3-4h4l2 3 3 1M11 15l-1.5-4"/>'),
     check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
     trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
-    spark: svg('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>'),
     mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>'),
     trophy: svg('<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1a3 3 0 0 0 3 3M16 6h3v1a3 3 0 0 1-3 3M12 13v4M8.5 20h7M10 17h4"/>'),
   };
@@ -96,7 +93,7 @@
     loaded: false,
     meta: {},
     persisted: false,
-    ui: { tab: "today", date: today(), trainSub: "week", trainWeek: 0, bodyDate: today(), cmpA: null, cmpB: null, cmpPose: "front", review: null },
+    ui: { tab: "today", date: today(), trainSub: "week", trainWeek: 0, bodyDate: today(), cmpA: null, cmpB: null, cmpPose: "front" },
     sheet: null,
   };
   const prof = () => Object.assign({}, DEFAULT_PROFILE, S.col.config.profile || {});
@@ -131,43 +128,9 @@
     values(store) { return this.run(store, "readonly", (s) => s.getAll()); },
   };
 
-  // ---------- Claude-hosted copy: data lives in the artifact database (readable by the coach), photos in artifact assets ----------
-  const CLOUD = {
-    db: null, assets: null, q: new Map(),
-    async open() {
-      const t = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
-      this.db = await t(window.claude.use("db"), 30000);
-      if (!this.db) throw new Error("db unavailable");
-      this.assets = await t(window.claude.use("assets"), 15000).catch(() => null);
-    },
-    write(col, id, v) {
-      const k = col + "/" + id, prev = this.q.get(k) || Promise.resolve();
-      const run = prev.catch(() => {}).then(() => (v === undefined ? this.db.doc(k).delete() : this.db.doc(k).set(JSON.parse(JSON.stringify(v)))));
-      this.q.set(k, run);
-      return run;
-    },
-  };
-
   const Store = {
     mode: "loading",
     async init() {
-      if (CL) {
-        try {
-          await CLOUD.open();
-          for (const c of Object.keys(S.col)) {
-            const snap = await CLOUD.db.collection(c).get();
-            snap.docs.forEach((d) => { S.col[c][d.id] = JSON.parse(JSON.stringify(d.data())); });
-          }
-          try { Object.assign(S.meta, JSON.parse(localStorage.getItem("bb.meta") || "{}")); } catch (e) { /* storage blocked */ }
-          this.mode = "claude";
-        } catch (e) {
-          console.warn("cloud storage unavailable", e);
-          this.mode = "memory";
-        }
-        S.loaded = true;
-        scheduleRender();
-        return;
-      }
       try {
         await IDB.open();
         const [keys, vals] = await Promise.all([IDB.keys("docs"), IDB.values("docs")]);
@@ -185,7 +148,6 @@
       scheduleRender();
     },
     write(col, id) {
-      if (this.mode === "claude") return CLOUD.write(col, id, S.col[col][id]).then(() => true, (e) => { saveError(e); return false; });
       if (this.mode !== "device") return Promise.resolve(false);
       const v = S.col[col][id], key = col + "/" + id;
       Supa.mark(key);
@@ -196,7 +158,6 @@
     del(col, id) { delete S.col[col][id]; scheduleRender(); return this.write(col, id); },
     setMeta(key, val) {
       if (val == null) delete S.meta[key]; else S.meta[key] = val;
-      if (this.mode === "claude") { try { localStorage.setItem("bb.meta", JSON.stringify(S.meta)); } catch (e) { /* storage blocked */ } return Promise.resolve(); }
       if (this.mode !== "device") return Promise.resolve();
       return (val == null ? IDB.del("meta", key) : IDB.put("meta", key, val)).catch(saveError);
     },
@@ -220,11 +181,6 @@
     urls: new Map(),
     loading: new Set(),
     async save(blob) {
-      if (Store.mode === "claude") {
-        if (!CLOUD.assets) throw new Error("Photo storage isn't available in this view.");
-        const r = await CLOUD.assets.upload(new Blob([blob], { type: blob.type || "image/jpeg" }));
-        return r.id;
-      }
       const id = "ph-" + uid();
       if (Store.mode === "device") { await IDB.put("photos", id, blob); Supa.markPhoto(id); }
       else this.urls.set(id, URL.createObjectURL(blob));
@@ -233,7 +189,6 @@
     url(v) {
       if (!v) return "";
       if (String(v).startsWith("data:")) return v;
-      if (Store.mode === "claude") return "/_blob/" + encodeURIComponent(v);
       const u = this.urls.get(v);
       if (u) return u;
       if (Store.mode === "device" && !this.loading.has(v)) {
@@ -245,7 +200,6 @@
     // From this phone, or from the cloud copy when this phone doesn't have it (a new phone, or a restored log).
     async blob(v) {
       if (String(v).startsWith("data:")) return (await fetch(v)).blob();
-      if (Store.mode === "claude") { const r = await fetch("/_blob/" + encodeURIComponent(v)); return r.ok ? r.blob() : null; }
       if (Store.mode !== "device") return null;
       return (await IDB.get("photos", v).catch(() => null)) || (await Supa.fetchPhoto(v));
     },
@@ -343,7 +297,7 @@
       this.busy = false;
       scheduleRender();
       if (S.sheet && S.sheet.type === "settings" && opts.fromSheet) renderSheet();
-      if (coach && !first) toast(coach === "config/profile" ? "Claude updated your targets" : "Claude updated your log");
+      if (coach && !first) toast(coach === "config/profile" || coach === "config/plan" ? "Claude updated your targets" : "Claude updated your log");
       if (this.again) this.soon(300);
       return changed;
     },
@@ -397,112 +351,6 @@
       this.err = ""; this.errCode = "";
     },
   };
-
-  // ---------- Claude, through the official Anthropic SDK, with the key kept on this device ----------
-  const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.131.0/+esm";
-  // Always the fastest, cheapest Claude model.
-  const MODEL = "claude-haiku-5-5";
-  const aiOn = () => !!S.meta.apiKey;
-  const AI = {
-    Anthropic: null,
-    client: null,
-    clientKey: null,
-    async get() {
-      if (!S.meta.apiKey) throw { code: "no_key" };
-      if (!this.Anthropic) this.Anthropic = (await import(SDK_URL)).default;
-      if (!this.client || this.clientKey !== S.meta.apiKey) {
-        this.client = new this.Anthropic({ apiKey: S.meta.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1 });
-        this.clientKey = S.meta.apiKey;
-      }
-      return this.client;
-    },
-    // If Anthropic rejects structured output with a 400, the call is retried once asking for plain JSON
-    // (rejected requests are not billed) and structured output stays off for the rest of the session.
-    isBadRequest(e) { return !!(this.Anthropic && e instanceof this.Anthropic.BadRequestError); },
-    async create(body, signal) {
-      const client = await this.get();
-      return client.messages.create(Object.assign({ model: MODEL, max_tokens: 16000 }, body), { signal });
-    },
-    text(resp) {
-      if (resp.stop_reason === "refusal") throw { code: "refused" };
-      if (resp.stop_reason === "max_tokens") throw { code: "truncated" };
-      return resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    },
-    async json(prompt, schema, opts = {}) {
-      const content = [];
-      for (const img of opts.images || []) {
-        const type = /^image\/(jpeg|png|gif|webp)$/.test(img.type) ? img.type : "image/jpeg";
-        content.push({ type: "image", source: { type: "base64", media_type: type, data: await blobToBase64(img) } });
-      }
-      const effort = opts.effort || "low";
-      if (!this.noFormat) {
-        try {
-          const resp = await this.create({ output_config: { effort, format: { type: "json_schema", schema } }, messages: [{ role: "user", content: content.concat({ type: "text", text: prompt }) }] }, opts.signal);
-          return JSON.parse(this.text(resp));
-        } catch (e) {
-          if (!this.isBadRequest(e)) throw e;
-          console.warn("Structured output rejected; asking for plain JSON instead:", e.message);
-          this.noFormat = true;
-        }
-      }
-      const ask = prompt + "\n\nReply with only one JSON object that matches this JSON Schema, and no other text:\n" + JSON.stringify(schema);
-      const raw = this.text(await this.create({ output_config: { effort }, messages: [{ role: "user", content: content.concat({ type: "text", text: ask }) }] }, opts.signal));
-      return JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-    },
-    async write(prompt, opts = {}) {
-      const resp = await this.create({ output_config: { effort: opts.effort || "low" }, messages: [{ role: "user", content: prompt }] }, opts.signal);
-      return this.text(resp);
-    },
-  };
-  const FOOD_SCHEMA = {
-    type: "object", additionalProperties: false, required: ["items", "notes"],
-    properties: {
-      items: {
-        type: "array",
-        items: {
-          type: "object", additionalProperties: false, required: ["name", "grams"].concat(NK, ["confidence"]),
-          properties: Object.assign({ name: { type: "string" }, grams: { type: "number" }, confidence: { type: "string", enum: ["high", "medium", "low"] } }, Object.fromEntries(NK.map((k) => [k, { type: "number" }]))),
-        },
-      },
-      notes: { type: "string" },
-    },
-  };
-  const WORKOUT_SCHEMA = {
-    type: "object", additionalProperties: false, required: ["title", "date", "durationMin", "exercises"],
-    properties: {
-      title: { type: "string" }, date: { type: "string" }, durationMin: { type: "number" },
-      exercises: {
-        type: "array",
-        items: {
-          type: "object", additionalProperties: false, required: ["name", "sets"],
-          properties: {
-            name: { type: "string" },
-            sets: { type: "array", items: { type: "object", additionalProperties: false, required: ["kg", "reps", "sec"], properties: { kg: { type: "number" }, reps: { type: "number" }, sec: { type: "number" } } } },
-          },
-        },
-      },
-    },
-  };
-  // Returns "" when the person stopped the request themselves.
-  function aiError(e) {
-    const A = AI.Anthropic;
-    if (e && e.code === "no_key") return "Add your Anthropic API key in Settings to use Claude's estimates.";
-    if (e && e.code === "refused") return "Claude declined this one. Describe the food in words instead.";
-    if (e && e.code === "truncated") return "Claude's answer was cut off. Try fewer items at once.";
-    if (e instanceof SyntaxError) return "Claude's answer came back unreadable. Try again.";
-    if (A) {
-      if (e instanceof A.APIUserAbortError) return "";
-      if (e instanceof A.AuthenticationError) return "Anthropic rejected the API key. Check it in Settings.";
-      if (A.PermissionDeniedError && e instanceof A.PermissionDeniedError) return "This API key can't use that model. Pick another model in Settings.";
-      if (A.NotFoundError && e instanceof A.NotFoundError) return "That model isn't available to this API key. Pick another model in Settings.";
-      if (e instanceof A.RateLimitError) return "Rate or spend limit reached. Wait a minute, or check your Anthropic console.";
-      if (e instanceof A.BadRequestError) return "Anthropic rejected the request: " + String(e.message || "").slice(0, 180);
-      if (e instanceof A.APIConnectionError) return navigator.onLine === false ? "You're offline. Food search works offline; estimates need a connection." : "Couldn't reach Anthropic. Try again.";
-      if (e instanceof A.APIError) return `Anthropic returned an error (${e.status || "unknown"}). Try again.`;
-    }
-    if (e && e.name === "AbortError") return "";
-    return navigator.onLine === false ? "You're offline. Estimates need a connection." : "Couldn't load or reach Claude. Try again.";
-  }
 
   // ---------- domain ----------
   function foodsOf(date) {
@@ -567,7 +415,7 @@
     ["kcal", "p", "c", "f"].forEach((k) => { if (num(o[k])) t[k] = num(o[k]); });
     // Your own calories without your own carbs: carbs take whatever protein and fat leave.
     if (num(o.kcal) && !num(o.c)) t.c = Math.max(50, Math.round((t.kcal - t.p * 4 - t.f * 9) / 4));
-    // A short-term plan from the coach (coach.json) sits on top until its end date, then lapses by itself.
+    // A short-term plan from Claude (config/plan, synced from Supabase) sits on top until its end date, then lapses by itself.
     const cp = coachPlan(), ct = (cp && cp.targets) || {};
     if (cp) {
       ["kcal", "p", "c", "f"].forEach((k) => { if (num(ct[k])) t[k] = num(ct[k]); });
@@ -578,29 +426,12 @@
 
   const stepGoal = () => { const cp = coachPlan(); return (cp && num(cp.stepGoal)) || num(prof().stepGoal) || 6000; };
 
-  // ---------- coach plan: a small public file (coach.json) with this week's targets, read on open ----------
+  // ---------- coach plan: { from, until, targets, stepGoal, message }, written by Claude to config/plan in Supabase ----------
   function coachPlan() {
-    const c = S.meta.coach, d = today();
-    if (!c || typeof c !== "object") return null;
+    const c = S.col.config.plan, d = today();
+    if (!isObj(c)) return null;
     if ((c.from && d < c.from) || (c.until && d > c.until)) return null;
     return c;
-  }
-  async function loadCoach() {
-    if (CL) {
-      try {
-        if (!CLOUD.db) return;
-        const snap = await CLOUD.db.doc("coach/plan").get();
-        const j = snap.exists ? JSON.parse(JSON.stringify(snap.data())) : null;
-        if (JSON.stringify(j) !== JSON.stringify(S.meta.coach || null)) { await Store.setMeta("coach", j); scheduleRender(); }
-      } catch (e) { /* keep the last plan */ }
-      return;
-    }
-    try {
-      const r = await fetch("coach.json", { cache: "no-store" });
-      if (!r.ok) return;
-      const j = await r.json();
-      if (j && typeof j === "object" && JSON.stringify(j) !== JSON.stringify(S.meta.coach || null)) { await Store.setMeta("coach", j); scheduleRender(); }
-    } catch (e) { /* offline: keep the last plan */ }
   }
 
   function rateCheck() {
@@ -640,9 +471,9 @@
       sync.textContent = Supa.errCode === "key" ? "Sync off" : Supa.err ? "Not synced" : Supa.busy || Supa.pending() ? "Syncing" : "Synced";
       sync.title = S.meta.supaAt ? "Last synced " + new Date(S.meta.supaAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Not synced yet";
     } else {
-      sync.className = "sync " + (mode === "claude" ? "cloud" : mode === "device" ? (S.persisted ? "cloud" : "local") : mode === "memory" ? "bad" : "");
-      sync.textContent = mode === "claude" ? "In your Claude" : mode === "device" ? "On this phone" : mode === "memory" ? "Not saving" : "Loading";
-      sync.title = mode === "claude" ? "Saved to your Claude account" : mode === "device" ? (S.persisted ? "Saved on this device, protected from automatic clean-up" : "Saved on this device. Download backups now and then.") : "";
+      sync.className = "sync " + (mode === "device" ? "local" : mode === "memory" ? "bad" : "");
+      sync.textContent = mode === "device" ? "Sync off" : mode === "memory" ? "Not saving" : "Loading";
+      sync.title = mode === "device" ? "Saved on this phone only. Turn on cloud sync in Settings." : "";
     }
     $$(".tab").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === S.ui.tab ? "page" : "false"));
     syncFab();
@@ -788,7 +619,7 @@
         ${list.length ? `<ul class="items">${list.map(itemRow).join("")}</ul>` : ""}
       </div>`;
     }).join("")}
-    ${items.length ? "" : `<p class="empty">Nothing logged yet. Snap a photo of your plate and Claude estimates it, or search the Indian food list.</p>`}
+    ${items.length ? "" : `<p class="empty">Nothing logged yet. Search the food list, or say what you ate with Voice.</p>`}
     </section>`;
   }
 
@@ -1131,10 +962,6 @@
     const avgN = logged.length ? scaleN(logged.reduce((a, d) => addN(a, totalsOf(d)), zeroN()), 1 / logged.length) : null;
     const stepDays = last7.map((d) => day(d).steps).filter((v) => v > 0);
     const avgSteps = stepDays.length ? stepDays.reduce((a, b) => a + b, 0) / stepDays.length : null;
-    const sun = weekStartOf(end);
-    const wkDays = Array.from({ length: 7 }, (_, i) => addDays(sun, i)).filter((d) => d <= end);
-    let gymD = 0, cardioMin = 0;
-    wkDays.forEach((d) => { if (gymDone(d)) gymD++; cardioOf(d).forEach((c) => { cardioMin += Number(c.min) || 0; }); });
     const ws = weights(), lastW = ws[ws.length - 1];
     const avgW = lastW ? avgWeight(lastW.date) : null, prevW = lastW ? avgWeight(addDays(lastW.date, -7)) : null;
     const rate = rateCheck();
@@ -1149,27 +976,13 @@
       ${tile("Calories, 7-day avg", avgN ? fmt(avgN.kcal) : "–", "kcal", `<span class="t-d">target ${fmt(t.kcal)}</span>`)}
       ${tile("Protein, 7-day avg", avgN ? fmt(avgN.p) : "–", "g", `<span class="t-d ${avgN && avgN.p >= t.p * 0.9 ? "good" : ""}">target ${fmt(t.p)} g</span>`)}
       ${tile("Steps, 7-day avg", avgSteps ? fmt(avgSteps) : "–", "", `<span class="t-d">goal ${fmt(goalSteps)}</span>`)}
-      ${tile("Training this week", `${gymD}<small> gym</small> · ${fmt(cardioMin)}`, "min cardio", `<span class="t-d">since ${esc(fmtDate(sun, { weekday: "short", day: "numeric", month: "short" }))}</span>`)}
-      ${tile("Food logged", `${logged.length}<small> of 7</small>`, "days", `<span class="t-d">${logged.length >= 6 ? "solid tracking" : "log every day for clean numbers"}</span>`)}
     </div>
     <section class="card"><div class="card-h"><h2>Fat-loss rate</h2>${rate.cls ? `<span class="chip ${rate.cls}">${esc(rate.short)}</span>` : ""}</div><p>${esc(rate.msg)}</p></section>
     <section class="card"><div class="card-h"><h2>Weight</h2><small>Last 60 days</small></div>${weightChart(60)}</section>
     <section class="card"><div class="card-h"><h2>Calories</h2><small>Last 14 days, logged days only</small></div>${chart("kcal", { label: "Calories eaten per day", dates: steps14, unit: "kcal", zero: true, target: t.kcal, series: [{ name: "Calories", kind: "bar", color: "var(--accent)", vals: kcalMap }], empty: "Log food and your daily calories appear here." })}</section>
     <section class="card"><div class="card-h"><h2>Protein</h2><small>Last 14 days</small></div>${chart("prot", { label: "Protein eaten per day", dates: steps14, unit: "g", zero: true, target: t.p, series: [{ name: "Protein", kind: "bar", color: "var(--c-p)", vals: protMap }], empty: "Log food and your daily protein appears here." })}</section>
     <section class="card"><div class="card-h"><h2>Steps</h2><small>Last 14 days</small></div>${chart("steps", { label: "Steps per day", dates: steps14, unit: "steps", zero: true, target: goalSteps, series: [{ name: "Steps", kind: "bar", color: "var(--c-c)", vals: stepMap }], empty: "Enter your steps on Today and they appear here." })}</section>
-    ${avgN ? microCard(avgN, "Micronutrients", `Average of ${logged.length} logged day${logged.length > 1 ? "s" : ""}`) : ""}
-    ${reviewCard()}`;
-  }
-
-  function reviewCard() {
-    const r = S.ui.review || {};
-    const off = !aiOn();
-    return `<section class="card"><div class="card-h"><h2>Weekly review</h2>${off ? `<button class="btn small" data-act="settings">Add API key</button>` : `<button class="btn small primary" data-act="review"${r.busy ? " disabled" : ""}>${I.spark}${r.text ? "Write it again" : "Ask Claude"}</button>`}</div>
-      ${off ? `<p class="muted">Add your Anthropic API key in Settings and Claude will write a review of your week.</p>` : ""}
-      ${r.busy ? `<div class="busy"><span class="spinner"></span><span>Reading your week…</span><button class="btn small" data-act="review-stop">Stop</button></div>` : ""}
-      <div class="review" id="review-text">${esc(r.text || (r.busy || off ? "" : "Claude reads your last 7 days of food, weight, steps and training, then says what to keep and what to change."))}</div>
-      ${r.err ? `<p class="err">${esc(r.err)}</p>` : ""}
-    </section>`;
+    ${avgN ? microCard(avgN, "Micronutrients", `Average of ${logged.length} logged day${logged.length > 1 ? "s" : ""}`) : ""}`;
   }
 
   // ---------- charts ----------
@@ -1282,9 +1095,7 @@
   let updateWhenIdle = () => {}; // set at start-up: reloads into a new version once nothing is being edited
   function closeSheet() {
     const sh = S.sheet;
-    if (sh && sh.ctl) sh.ctl.abort();
     if (sh && sh.rec) { const rec = sh.rec; clearTimeout(sh.recMax); clearTimeout(sh.recKill); sh.rec = null; sh.listening = false; try { rec.abort(); } catch (e) { /* already stopped */ } }
-    if (sh && sh.photos) sh.photos.forEach((p) => URL.revokeObjectURL(p.url));
     S.sheet = null;
     $("#sheet").hidden = true;
     document.body.style.overflow = "";
@@ -1335,13 +1146,10 @@
   // ----- food sheet -----
   function grabFoodInputs(sh) {
     const v = (id) => { const el = $("#" + id); return el ? el.value : undefined; };
-    if (v("f-note") !== undefined) sh.note = v("f-note");
-    if (v("f-grams") !== undefined) sh.grams = v("f-grams");
-    if (v("f-desc") !== undefined) sh.desc = v("f-desc");
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 32; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 33; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1483,36 +1291,11 @@
     return { c, sg };
   }
   function sheetFood(sh) {
-    const modes = [["search", "Search"], ["voice", "Voice"], ["photo", "Photo"], ["text", "Describe"], ["manual", "Manual"], ["dish", "Dish"]];
-    const aiOff = !aiOn();
+    const modes = [["search", "Search"], ["voice", "Voice"], ["manual", "Manual"], ["dish", "Dish"]];
     let body = "";
-    if (sh.results) body = resultsEditor(sh);
-    else if (sh.pick) body = pickPanel(sh);
+    if (sh.pick) body = pickPanel(sh);
     else if (sh.mode === "voice") body = voicePanel(sh);
-    else if (sh.mode === "photo" || sh.mode === "text") {
-      if (aiOff) body = `<div class="note spread"><span>Add your Anthropic API key in Settings to estimate dishes that aren't in the food list. Search works without it.</span><button class="btn small primary" data-act="settings">Add key</button></div>`;
-      else if (sh.mode === "photo") {
-        const photos = sh.photos || [], maxP = photoCap();
-        body = `${photos.length ? `<div class="thumbs">${photos.map((p, i) => `<figure class="thumb"><img src="${p.url}" alt="Meal photo ${i + 1}"><button class="thumb-x" data-act="food-unphoto" data-i="${i}" aria-label="Remove photo ${i + 1}">${I.close}</button></figure>`).join("")}</div>` : ""}
-          ${photos.length < maxP ? `<div class="drop" data-drop="food">
-            ${photos.length ? `<small>Add another angle or a separate dish (up to ${maxP} photos).</small>` : `${I.camera}<b>Photograph your plate</b><small>Shoot from above in good light. On a computer you can also drag a photo here or paste one with Ctrl+V.</small>`}
-            <div class="row"><label class="btn primary cam-only" for="f-cam">${I.camera}Take photo</label><label class="btn" for="f-photo">${photos.length ? "Add photo" : "Choose photo"}</label></div>
-          </div>` : ""}
-          <input id="f-cam" class="vh" type="file" accept="image/*" capture="environment" data-file="foodphoto">
-          <input id="f-photo" class="vh" type="file" accept="image/*" multiple data-file="foodphoto">
-          <div class="grid2">
-            <label class="f" for="f-grams">Total weight (optional)<div class="inp-u"><input id="f-grams" type="number" inputmode="numeric" min="0" value="${esc(sh.grams || "")}" placeholder="e.g. 350"><em>g</em></div></label>
-            <label class="f" for="f-note">What's on the plate? (optional)<input id="f-note" type="text" value="${esc(sh.note || "")}" placeholder="meals: rice, sambar, beans poriyal, curd"></label>
-          </div>
-          <button class="btn primary wide" data-act="food-estimate"${!photos.length || sh.busy ? " disabled" : ""}>${I.spark}Estimate with Claude</button>`;
-      } else {
-        body = `<label class="f" for="f-desc">What did you eat? Add weights or katori counts where you know them.
-            <textarea id="f-desc" rows="4" placeholder="3 idlis, 1 medu vada, 1 katori sambar, 2 tbsp coconut chutney">${esc(sh.desc || "")}</textarea></label>
-          <button class="btn primary wide" data-act="food-estimate"${sh.busy ? " disabled" : ""}>${I.spark}Estimate with Claude</button>`;
-      }
-      if (sh.busy) body += `<div class="busy"><span class="spinner"></span><span>Claude is working out your plate. Every item gets saved, so next time it's an instant search.</span><button class="btn small" data-act="food-stop">Stop</button></div>`;
-      if (sh.error) body += `<p class="err">${esc(sh.error)}</p>`;
-    } else if (sh.mode === "dish") {
+    else if (sh.mode === "dish") {
       body = dishPanel(sh);
     } else if (sh.mode === "search") {
       body = `<input id="f-q" type="search" data-input="food-search" placeholder="Search idli, dosa, vada, sambar, chicken…" value="${esc(sh.query || "")}" aria-label="Search foods" autocomplete="off">
@@ -1532,7 +1315,7 @@
     }
     return `${head(sh.dish && sh.dish.editId ? "Edit dish" : "Add food")}
       <div class="chips" role="group" aria-label="Meal">${MEALS.map(([k, l]) => `<button class="chip" data-act="food-meal" data-meal="${k}" aria-pressed="${sh.meal === k}">${l}</button>`).join("")}</div>
-      ${sh.results || sh.pick || (sh.dish && sh.dish.editId) ? "" : `<div class="seg" role="group" aria-label="How to add">${modes.map(([k, l]) => `<button data-act="food-mode" data-mode="${k}" aria-pressed="${sh.mode === k}">${l}</button>`).join("")}</div>`}
+      ${sh.pick || (sh.dish && sh.dish.editId) ? "" : `<div class="seg" role="group" aria-label="How to add">${modes.map(([k, l]) => `<button data-act="food-mode" data-mode="${k}" aria-pressed="${sh.mode === k}">${l}</button>`).join("")}</div>`}
       ${body}`;
   }
 
@@ -1563,18 +1346,6 @@
       // Exact name first, then the name starts with the word, then a word in the name starts with it, then the rest.
       return { f, score: (nameKeys(f).includes(qk) ? -2 : 0) + (name.startsWith(toks[0]) ? 0 : 1) + (toks.every((t) => (" " + name).includes(" " + t)) ? 0 : 0.5) - (f.mine ? 0.5 : 0) };
     }).filter(Boolean).sort((a, b) => a.score - b.score || a.f.name.length - b.f.name.length).slice(0, 40).map((x) => x.f);
-  }
-  // The built-in food an estimated item clearly is, so it gets the list's values instead of a second set:
-  // its exact name ("Dosa", "Rice", "Chapati"), or a phrase that only one food lists ("plain dosa", "steamed rice").
-  function dbFood(itemName) {
-    const q = normName(itemName);
-    if (!q) return null;
-    const exact = window.FOODS.find((f) => normName(f.name) === q);
-    if (exact) return exact;
-    const named = window.FOODS.filter((f) => nameKeys(f).includes(wordSet(q)));
-    if (named.length) return named.length === 1 ? named[0] : null;
-    const alias = window.FOODS.filter((f) => (" " + normName(f.aliases) + " ").includes(" " + q + " "));
-    return alias.length === 1 ? alias[0] : null;
   }
   // ----- Voice logging: the phone's speech-to-text gives the words, and this reads them against the
   // food list with no AI. "dinner chicken breast 100 grams, 1 chapati, snacks 1 black coffee" becomes
@@ -1718,7 +1489,7 @@
       const qn = normName(sh.query || ""), sm0 = savedMeals();
       const mealHits = Object.keys(sm0).filter((id) => sm0[id] && Array.isArray(sm0[id].items) && normName(sm0[id].name).includes(qn));
       const mealHtml = mealHits.length ? `<span class="eyebrow">Saved meals</span><ul class="flist">${mealHits.map((id) => { const m = sm0[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0); return `<li class="fopt" data-act="addsaved" data-id="${esc(id)}" role="button" tabindex="0"><div class="nm">${esc(m.name)}<small>${esc(m.items.map((e) => e.name).join(", ").slice(0, 80))}</small></div><div class="k">${fmt(k)}<small> kcal</small></div></li>`; }).join("")}</ul>` : "";
-      if (!res.length) return mealHtml || `<p class="empty">No match. Try another word${aiOn() ? ", or let Claude estimate it under Photo or Describe" : ", or add it under Manual"}.</p>`;
+      if (!res.length) return mealHtml || `<p class="empty">No match. Try another word, or add it under Manual.</p>`;
       return `${mealHtml}<ul class="flist">${res.map(foodRow).join("")}</ul>`;
     }
     const mine = myFoodList().sort((a, b) => b.t - a.t).slice(0, 8);
@@ -1735,7 +1506,7 @@
     }
     if (mine.length) html += `<span class="eyebrow">My foods</span><ul class="flist">${mine.map(foodRow).join("")}</ul>`;
     if (recent.length) html += `<span class="eyebrow">Recent</span><ul class="flist">${recent.map(foodRow).join("")}</ul>`;
-    return html || `<p class="empty">Type to search Indian foods and dishes. Anything Claude estimates for you is saved here too.</p>`;
+    return html || `<p class="empty">Type to search Indian foods and dishes. Foods you save show up here too.</p>`;
   }
   const previewN = (n) => `<div class="preview-n"><div><b>${fmt(n.kcal)}</b><span>kcal</span></div><div><b>${fmt(n.p, 1)}</b><span>protein</span></div><div><b>${fmt(n.c, 1)}</b><span>carbs</span></div><div><b>${fmt(n.f, 1)}</b><span>fat</span></div></div>`;
   function pickGrams(sh) {
@@ -1754,73 +1525,6 @@
       </div>
       <div id="p-prev">${previewN(scaleN(f.per100, pickGrams(sh) / 100))}</div>
       <div class="row end"><button class="btn" data-act="pick-back">Back</button>${f.mine ? `<button class="btn" data-act="food-edit" data-id="${esc(f.id.slice(2))}">Edit</button>` : ""}<button class="btn primary" data-act="pick-add">Add to ${mealLabel(sh.meal)}</button></div></div>`;
-  }
-
-  function resNums(r) { const n = scaleN(r.n0, r.g / r.g0); return `<b>${fmt(n.kcal)}</b> kcal · ${fmt(n.p, 1)} P · ${fmt(n.c, 1)} C · ${fmt(n.f, 1)} F`; }
-  function resTotal(rs) { const t = zeroN(); rs.forEach((r) => addN(t, scaleN(r.n0, r.g / r.g0))); return `Total <b>${fmt(t.kcal)}</b> kcal · ${fmt(t.p)} g protein · ${fmt(t.c)} g carbs · ${fmt(t.f)} g fat`; }
-  function resultsEditor(sh) {
-    return `${sh.aiNotes ? `<p class="note">${esc(sh.aiNotes)}</p>` : ""}
-      <p class="muted">Check the names and weights. Changing a weight rescales that item. Items marked food list use the list's values.</p>
-      <ul class="results">${sh.results.map((r, i) => `<li class="res">
-        <div class="res-top"><input type="text" data-input="res-name" data-i="${i}" value="${esc(r.name)}" aria-label="Food name"><button class="icon-btn" data-act="res-del" data-i="${i}" aria-label="Remove ${esc(r.name)}">${I.close}</button></div>
-        <div class="res-bot"><div class="inp-u"><input type="number" inputmode="numeric" min="0" data-input="res-g" data-i="${i}" value="${r1(r.g)}" aria-label="Grams"><em>g</em></div><span class="res-n" id="res-n-${i}">${resNums(r)}</span>${r.db ? `<span class="chip">food list</span>` : `<span class="chip${r.conf === "low" ? " warn" : ""}">${esc(r.conf)}</span>`}</div>
-        ${r.db ? "" : `<label class="chk"><input type="checkbox" data-change="res-save" data-i="${i}"${r.save ? " checked" : ""}> Save to My Foods</label>`}
-      </li>`).join("")}</ul>
-      <div class="total-bar"><div class="res-n" id="res-total">${resTotal(sh.results)}</div>
-        <div class="row end"><button class="btn" data-act="res-back">Start over</button><button class="btn primary" data-act="res-add">Add to ${mealLabel(sh.meal)}</button></div></div>`;
-  }
-
-  function foodPrompt(note, grams, nPhotos) {
-    const hasPhoto = nPhotos > 0, food = prof().foodNotes;
-    return [
-      "You are a sports nutritionist who knows Indian home and restaurant food well (IFCT 2017 and USDA values).",
-      nPhotos > 1 ? `Estimate the nutrition of the meal in the ${nPhotos} attached photos. They show the same meal from different angles or its separate dishes, so count each item once.`
-        : hasPhoto ? "Estimate the nutrition of the food in the attached photo." : "Estimate the nutrition of the food described below.",
-      note ? `The person says: """${String(note).slice(0, 1500)}"""` : "",
-      grams ? `Total weight of all the food: ${grams} g. Split that weight across the items realistically.` : "No total weight was given. Estimate portions from the photo or description using typical South Indian servings: 1 idli about 45 g, 1 plain dosa about 55 g, 1 hotel masala dosa about 200 g, 1 medu vada about 45 g, 1 katori of sambar, kootu or poriyal about 100 to 150 g, 1 cup cooked rice about 150 g, a full meals plate about 900 g, 1 chapati about 42 g.",
-      "Assume South Indian home-style cooking (coconut, coconut or gingelly oil, ghee on dosa and pongal) with normal amounts of oil unless it looks like hotel food, and include the cooking fat in each dish's numbers. Deep-fried items such as vada, bonda and bajji absorb oil, so count it.",
-      food ? `What the person eats, in their words: """${food}""" Read ambiguous items accordingly.` : "",
-      "List each distinct item separately (for example rice, sambar and poriyal as three items). Name each by its plain everyday name, like \"Dosa\", \"Rice\", \"Chapati\", \"Sambar\" or \"Beans poriyal\", with no sizes or adjectives, so it can be matched to the food list.",
-      "Units: p (protein), c (carbs), f (fat), fib (fiber), sug (sugar), sf (saturated fat) in grams; na (sodium), k (potassium), ca (calcium), fe (iron), mg (magnesium), zn (zinc), vc (vitamin C) in mg; b12 and vd (vitamin D) in mcg. Every value is the total for that item's grams, not per 100 g. notes is one short sentence on what you assumed.",
-    ].filter(Boolean).join("\n");
-  }
-  function normalizeItems(out) {
-    const arr = Array.isArray(out) ? out : out && Array.isArray(out.items) ? out.items : [];
-    return arr.slice(0, 20).map((it) => {
-      const g = Math.max(1, num(it && it.grams) || 100);
-      const n = {};
-      NK.forEach((k) => { n[k] = Math.max(0, num(it && it[k]) || 0); });
-      return { name: String((it && it.name) || "Food").slice(0, 80), g0: g, g, n0: n, conf: ["high", "medium", "low"].includes(it && it.confidence) ? it.confidence : "medium", save: true };
-    }).filter((r) => r.n0.kcal > 0 || r.n0.p > 0);
-  }
-  // An estimated item that is already in the food list takes the list's values, so each food has one set of numbers.
-  function useListValues(r) {
-    const f = dbFood(r.name);
-    return f ? Object.assign(r, { name: f.name, n0: scaleN(f.per100, r.g0 / 100), db: true, save: false }) : r;
-  }
-  async function estimateFood() {
-    const sh = S.sheet;
-    grabFoodInputs(sh);
-    const isPhoto = sh.mode === "photo";
-    const blobs = (sh.photos || []).map((p) => p.blob);
-    if (isPhoto && !blobs.length) return;
-    if (!isPhoto && !String(sh.desc || "").trim()) { sh.error = "Describe what you ate first."; renderSheet(); return; }
-    if (!aiOn()) { sh.error = aiError({ code: "no_key" }); renderSheet(); return; }
-    sh.busy = true; sh.error = null; sh.ctl = new AbortController();
-    renderSheet();
-    const prompt = foodPrompt(isPhoto ? sh.note : sh.desc, isPhoto ? num(sh.grams) : null, isPhoto ? blobs.length : 0);
-    try {
-      const out = await AI.json(prompt, FOOD_SCHEMA, { images: isPhoto ? blobs : [], signal: sh.ctl.signal, effort: "low" });
-      if (S.sheet !== sh) return;
-      const items = normalizeItems(out).map(useListValues);
-      if (!items.length) sh.error = "Claude couldn't find food in that. Try a clearer photo, or describe it.";
-      else { sh.results = items; sh.aiNotes = String((out && out.notes) || "").slice(0, 300); }
-    } catch (e) {
-      if (S.sheet !== sh) return;
-      sh.error = aiError(e) || null;
-    }
-    sh.busy = false; sh.ctl = null;
-    renderSheet();
   }
 
   function addEntries(date, meal, list) {
@@ -1941,8 +1645,7 @@
         <textarea id="h-text" rows="9" placeholder="Afternoon workout&#10;Sep 14, 2026, 8:33 AM&#10;Chest Press (Machine)&#10;1&#10;50kg x 12 reps&#10;2&#10;50kg x 12 reps">${esc(sh.text || "")}</textarea>
         ${sh.error ? `<p class="err">${esc(sh.error)}</p>` : ""}
         ${sh.link ? `<a class="btn small" href="${esc(safeUrl(sh.link))}" target="_blank" rel="noopener">Open the workout</a>` : ""}
-        ${sh.busy ? `<div class="busy"><span class="spinner"></span><span>Claude is reading the workout…</span></div>` : ""}
-        <div class="row end">${aiOn() ? `<button class="btn" data-act="hevy-ai"${sh.busy ? " disabled" : ""}>${I.spark}Read with Claude</button>` : ""}<button class="btn primary" data-act="hevy-parse"${sh.busy ? " disabled" : ""}>Read workout</button></div>`;
+        <div class="row end"><button class="btn primary" data-act="hevy-parse">Read workout</button></div>`;
     }
     const w = sh.parsed;
     const sets = w.exercises.reduce((s, e) => s + e.sets.length, 0);
@@ -1956,20 +1659,6 @@
       <div class="stack">${w.exercises.map((e) => `<div class="ex"><span class="exn">${esc(e.name)}</span><span></span><span class="sets">${e.sets.map(setText).join(", ")}</span></div>`).join("")}</div>
       <div class="row end"><button class="btn" data-act="hevy-back">Back</button><button class="btn primary" data-act="hevy-save">Save workout</button></div>`;
   }
-  function normalizeWorkout(j) {
-    if (!j || !Array.isArray(j.exercises)) return null;
-    const exercises = j.exercises.slice(0, 40).map((e) => ({
-      name: String((e && e.name) || "Exercise").slice(0, 80),
-      sets: (Array.isArray(e && e.sets) ? e.sets : []).slice(0, 30).map((s) => {
-        const o = { kg: Math.max(0, r1(num(s && s.kg) || 0)) };
-        if (num(s && s.reps) > 0) o.reps = r0(num(s.reps));
-        if (num(s && s.sec) > 0) o.sec = r0(num(s.sec));
-        return o;
-      }).filter((s) => s.reps != null || s.sec != null),
-    })).filter((e) => e.sets.length);
-    return { title: String(j.title || "Workout").slice(0, 80), date: /^\d{4}-\d{2}-\d{2}$/.test(j.date || "") ? j.date : null, durationMin: num(j.durationMin) || null, url: j.url || null, exercises };
-  }
-
   // ----- edit saved food / meal -----
   function sheetEditFood(sh) {
     const f = myFoods()[sh.id];
@@ -2021,16 +1710,13 @@
   }
 
   // ----- settings sheet -----
-  const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
   function sheetSettings(sh) {
     const p = prof(), t = targets(), o = p.override || {};
     const sel = (id, opts, val, extra) => `<select id="${id}"${extra || ""}>${opts.map(([v, l]) => `<option value="${v}"${String(v) === String(val) ? " selected" : ""}>${l}</option>`).join("")}</select>`;
     const sm = savedMeals(), smIds = Object.keys(sm).filter((id) => sm[id] && Array.isArray(sm[id].items));
-    if (typeof window.qrcode !== "function") loadQr();
     return `${head("Settings")}
       <h3>Profile and targets</h3>
       <div class="grid2">
-        <label class="f" for="s-name">Name<input id="s-name" type="text" value="${esc(p.name || "")}" placeholder="Optional"></label>
         <label class="f" for="s-age">Age<input id="s-age" type="number" min="14" max="90" value="${p.age == null ? "" : p.age}"></label>
         <label class="f" for="s-h">Height<div class="inp-u"><input id="s-h" type="number" step="0.5" min="120" max="230" value="${p.heightCm == null ? "" : p.heightCm}" placeholder="e.g. 175"><em>cm</em></div></label>
         <label class="f" for="s-w">Weight now<div class="inp-u"><input id="s-w" type="number" step="0.1" min="30" max="250" value="${p.weightKg == null ? "" : p.weightKg}" placeholder="e.g. 78"><em>kg</em></div></label>
@@ -2040,7 +1726,7 @@
         <label class="f" for="s-pmax">Protein ceiling<div class="inp-u"><input id="s-pmax" type="number" min="60" max="250" value="${p.proteinMax || 120}"><em>g</em></div></label>
         <label class="f" for="s-steps">Daily step goal<input id="s-steps" type="number" inputmode="numeric" min="1000" max="40000" step="500" value="${p.stepGoal || 6000}"></label>
       </div>
-      <p class="note">${t.estimated ? "Add height and weight to calculate your targets." : `Resting burn about ${fmt(t.bmr)} kcal, maintenance about ${fmt(t.tdee)} kcal. Target: <b>${fmt(t.kcal)} kcal</b>, ${fmt(t.p)} g protein, ${fmt(t.c)} g carbs, ${fmt(t.f)} g fat. ${num(o.kcal) ? "Calories stay at your number below until you change it." : "Calories follow your 7-day average weight once you weigh in daily."}`}</p>
+      <p class="note">${t.estimated ? "Add height and weight to calculate your targets." : `Resting burn about ${fmt(t.bmr)} kcal, maintenance about ${fmt(t.tdee)} kcal. Target: <b>${fmt(t.kcal)} kcal</b>, ${fmt(t.p)} g protein, ${fmt(t.c)} g carbs, ${fmt(t.f)} g fat. ${num(o.kcal) ? "Calories stay at your number below until you change it." : "Calories follow your 7-day average weight once you weigh in daily."}`}${coachPlan() ? ` Claude's plan sets these${coachPlan().until ? " until " + esc(fmtDate(coachPlan().until, { day: "numeric", month: "short" })) : ""}, then your own numbers return.` : ""}</p>
       <p class="muted">To set your own numbers, fill these in. Leave them blank to use the calculated targets.</p>
       <div class="grid2">
         <label class="f" for="o-kcal">Calories<div class="inp-u"><input id="o-kcal" type="number" min="0" value="${o.kcal || ""}" placeholder="${t.estimated ? "" : fmt(t.kcal)}"><em>kcal</em></div></label>
@@ -2058,66 +1744,21 @@
       <label class="f" for="s-gtext">What you're working towards<textarea id="s-gtext" rows="2" maxlength="300" placeholder="e.g. Lose fat, keep my strength, run a 5K">${esc(p.goalText || "")}</textarea></label>
       <p class="muted">Each goal is optional. Weight shows how far you have to go and draws a goal line on the weight chart; body fat and belly appear in your check-in history.</p>
 
-      <h3>Notes for Claude</h3>
-      <label class="f" for="s-food">Food: what you eat and don't<textarea id="s-food" rows="2" maxlength="300" placeholder="e.g. Pescatarian, no peanuts">${esc(p.foodNotes || "")}</textarea></label>
-      <label class="f" for="s-train">Training<textarea id="s-train" rows="2" maxlength="300" placeholder="e.g. Lifting three days a week, new to running">${esc(p.trainNotes || "")}</textarea></label>
-      <p class="muted">Photo estimates and the weekly review read these, with your goals.${Supa.on() ? "" : " Like everything else, they stay on this phone."}</p>
       <div class="row end"><button class="btn primary" data-act="saveprofile">Save profile and goals</button></div>
 
-${CL ? "" : `      <hr class="sep">
+      <hr class="sep">
       <h3>Cloud sync</h3>
       ${supaSection(sh)}
 
-      <hr class="sep">
-      <h3>Claude estimates</h3>
-      <p class="muted">Food search is instant and works offline. Claude only runs when you use Photo or Describe for something new, and each item it estimates is saved to My foods for next time. It uses your own Anthropic API key, billed to your Anthropic account.</p>
-      ${S.meta.apiKey ? `<p class="note">A key ending in <b>${esc(String(S.meta.apiKey).slice(-4))}</b> is saved on this phone.</p>` : ""}
-      <div class="row"><input id="s-key" type="password" autocomplete="off" spellcheck="false" placeholder="${S.meta.apiKey ? "Paste a new key to replace it" : "Paste your API key (sk-ant-…)"}" aria-label="Anthropic API key" style="flex:1"><button class="btn small primary" data-act="savekey">Save key</button></div>
-      ${S.meta.apiKey ? `<div class="row"><button class="btn small" data-act="checkkey"${sh.keyBusy ? " disabled" : ""}>Test the key</button><button class="btn small danger" data-act="removekey">Remove key</button></div>` : ""}
-      ${sh.keyBusy ? `<div class="busy"><span class="spinner"></span><span>Checking with Anthropic…</span></div>` : ""}
-      ${sh.keyMsg ? `<p class="${sh.keyOk ? "note" : "err"}">${esc(sh.keyMsg)}</p>` : ""}
-      <small>Estimates use Claude Haiku 5.5, the fastest and cheapest Claude model, at roughly a tenth of a US cent per photo. The key stays on this phone and is sent only to Anthropic. Set a monthly spend limit in the Anthropic console.</small>
-
-`}
-      <hr class="sep">
-      <h3>Food database</h3>
-      <p class="muted">Built in: South Indian tiffin, rice, curries, chutneys, snacks and sweets, common North Indian and chicken dishes, fruit and juices, nuts and seeds, fast food, air fryer dishes, and plant and yeast protein powders. Dishes are per 100 g as eaten (cooked weight), worked out from standard home recipes with IFCT 2017 and USDA ingredient values. Raw chicken, paneer, soya chunks and oats are per 100 g as bought. When Claude estimates something already in the list, it uses the list's values; anything new is saved to My foods.</p>
+      ${myFoodList().length || smIds.length ? `<hr class="sep">` : ""}
       ${myFoodList().length ? `<h3>My foods and dishes</h3><ul class="items">${myFoodList().sort((a, b) => b.t - a.t).map((f) => `<li class="item" style="cursor:default"><div class="nm">${esc(f.name)}<small>${esc(f.serving.label)} · ${fmt((f.per100.kcal * f.serving.g) / 100)} kcal${myFoods()[f.id.slice(2)].dish ? " · dish" : ""}</small></div><button class="btn small" data-act="editmine" data-id="${esc(f.id.slice(2))}">Edit</button><button class="icon-btn" data-act="delmine" data-id="${esc(f.id.slice(2))}" aria-label="Delete ${esc(f.name)}">${I.trash}</button></li>`).join("")}</ul>` : ""}
       ${smIds.length ? `<h3>Saved meals</h3><ul class="items">${smIds.map((id) => { const m = sm[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0); return `<li class="item" style="cursor:default"><div class="nm">${esc(m.name)}<small>${m.items.length} item${m.items.length === 1 ? "" : "s"} · ${fmt(k)} kcal</small></div><button class="btn small" data-act="editsaved" data-id="${esc(id)}">Edit</button><button class="icon-btn" data-act="delsaved" data-id="${esc(id)}" aria-label="Delete ${esc(m.name)}">${I.trash}</button></li>`; }).join("")}</ul>` : ""}
 
-      <hr class="sep">
-      <h3>Install it on your phone</h3>
-      <div class="phone">${qrSvg(appUrl())}
-        <ol class="plain">
-          <li>Scan the code with your phone camera, or open the link below in Chrome on the phone.</li>
-          <li>In Chrome tap ⋮, then <b>Install app</b> or <b>Add to Home screen</b>. It opens full screen and works offline.</li>
-          <li>Each phone or browser keeps its own log. To move it, download a backup here and restore it there.</li>
-        </ol>
-      </div>
-      <div class="row"><input id="s-link" type="text" readonly value="${esc(appUrl())}" aria-label="Link to Beach Body" style="flex:1"><button class="btn small" data-act="copylink">Copy link</button></div>
-
       ${S.accessOn ? `<hr class="sep">
       <h3>Privacy</h3>
-      <p class="muted">Beach Body asks for your passcode the first time it opens on a device. ${Supa.on() ? "Your API key never leaves this phone, and your log goes only to your own cloud copy" : "Your log and API key never leave this phone"}, so anyone else who opens the link only gets an empty app of their own.</p>
+      <p class="muted">Beach Body asks for your passcode the first time it opens on a device. Your log stays on this phone${Supa.on() ? " and in your own cloud copy" : ""}, so anyone else who opens the link only gets an empty app of their own.</p>
       <div class="row"><button class="btn small" data-act="lockdevice">Lock this device</button></div>` : ""}
 
-      <hr class="sep">
-      <h3>Your data</h3>
-      ${CL ? `<p class="muted">Saved to your Claude account, so it follows you across devices and your coach can read it. Photos too. Backups still work if you want a copy.${S.meta.lastBackup ? " Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : ""}</p>` : `<p class="muted">Everything, photos included, is stored on this device${S.persisted ? " and protected from automatic clean-up" : ""}. ${[Supa.on() ? "Cloud sync keeps a second copy in your own Supabase database." : "", syncCfg() ? "Coach sync is on, so a copy also goes to your private repo." : ""].filter(Boolean).join(" ") || "Nothing is uploaded anywhere."} Download a backup every week or two, and always before clearing Chrome's data or changing phones. ${S.meta.lastBackup ? "Last backup: " + esc(fmtDate(S.meta.lastBackup, { day: "numeric", month: "short", year: "numeric" })) + "." : "No backup yet."}</p>`}
-      ${sh.importData ? `<p class="note warn">Restore ${esc(sh.importInfo)}? Entries with the same date are replaced.</p><div class="row"><button class="btn" data-act="import-cancel">Cancel</button><button class="btn primary" data-act="import-go"${sh.importBusy ? " disabled" : ""}>Restore</button></div>`
-        : `<div class="row"><button class="btn small" data-act="export">Download backup</button><label class="btn small" for="s-import">Restore a backup</label><input id="s-import" class="vh" type="file" accept="application/json,.json" data-file="import"></div>`}
-${CL ? "" : `      <hr class="sep">
-      <h3>Coach sync (optional)</h3>
-      <p class="muted">Sends a copy of your log, workouts, check-ins and progress photos to a <b>private</b> GitHub repo of yours, so your coach can read it without you sending backups. It updates when you open the app, at most every 3 hours. The token stays on this phone only.</p>
-      ${syncCfg() ? `<p class="note">${S.meta.syncErr ? "<b>Last attempt failed.</b> " + esc(S.meta.syncErr) : S.meta.syncLast ? "Last sent " + esc(new Date(S.meta.syncLast).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })) + " to <b>" + esc(syncCfg().repo) + "</b>." : "Saved for <b>" + esc(syncCfg().repo) + "</b>. Not sent yet."}</p>` : `<ol class="muted">
-        <li>On github.com create a <b>private</b> repo, for example <b>beach-body-data</b>.</li>
-        <li>Settings, Developer settings, Fine-grained tokens: make one for that repo only, with Contents set to read and write.</li>
-        <li>Paste the repo name and token here.</li></ol>`}
-      <div class="row"><input id="s-syncrepo" type="text" autocomplete="off" spellcheck="false" placeholder="owner/repo" value="${esc((S.meta.sync && S.meta.sync.repo) || "")}" aria-label="Private GitHub repo" style="flex:1"></div>
-      <div class="row"><input id="s-synctok" type="password" autocomplete="off" spellcheck="false" placeholder="${syncCfg() ? "Paste a new token to replace it" : "Fine-grained token (github_pat_…)"}" aria-label="GitHub token" style="flex:1"><button class="btn small primary" data-act="syncsave">Save</button></div>
-      ${sh.syncMsg ? `<p class="note ${sh.syncOk ? "" : "warn"}">${esc(sh.syncMsg)}</p>` : ""}
-      ${syncCfg() ? `<div class="row"><button class="btn small" data-act="syncnow"${sh.syncBusy ? " disabled" : ""}>${sh.syncBusy ? "Sending…" : "Send now"}</button><button class="btn small danger" data-act="syncoff">Turn off</button></div>` : ""}
-`}
       <small class="muted">App version ${APP_VERSION}</small>`;
   }
 
@@ -2153,31 +1794,6 @@ ${CL ? "" : `      <hr class="sep">
     scheduleRender();
   }
 
-  // The QR library loads only when settings opens.
-  let qrLoading = false;
-  function loadQr() {
-    if (qrLoading) return;
-    qrLoading = true;
-    const s = document.createElement("script");
-    s.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
-    s.onload = () => { if (S.sheet && S.sheet.type === "settings") renderSheet(); };
-    s.onerror = () => { qrLoading = false; };
-    document.head.appendChild(s);
-  }
-  // Black-on-white so every phone camera can read it, whatever the theme.
-  function qrSvg(text) {
-    if (typeof window.qrcode !== "function") return "";
-    try {
-      const qr = window.qrcode(0, "M");
-      qr.addData(text);
-      qr.make();
-      const n = qr.getModuleCount(), q = 4, size = n + q * 2;
-      let d = "";
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + q},${r + q}h1v1h-1z`;
-      return `<svg class="qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code that opens Beach Body" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#ffffff"/><path d="${d}" fill="#000000"/></svg>`;
-    } catch (e) { return ""; }
-  }
-
   // ---------- images ----------
   async function compressImage(file, maxDim, quality) {
     const url = URL.createObjectURL(file);
@@ -2194,29 +1810,6 @@ ${CL ? "" : `      <hr class="sep">
     } finally { URL.revokeObjectURL(url); }
   }
   const blobToDataURL = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
-  const blobToBase64 = (b) => blobToDataURL(b).then((u) => String(u).slice(String(u).indexOf(",") + 1));
-
-  const photoCap = () => 4;
-  async function addFoodPhotos(files) {
-    const sh = S.sheet;
-    if (!sh || sh.type !== "food") return;
-    grabFoodInputs(sh);
-    sh.photos = sh.photos || [];
-    const list = Array.from(files || []).filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name || ""));
-    if (!list.length) { toast("That file isn't a photo."); return; }
-    const cap = photoCap();
-    for (const f of list) {
-      if (sh.photos.length >= cap) { toast(`Up to ${cap} photos per meal`); break; }
-      let blob;
-      try { blob = await compressImage(f, 1400, 0.86); } catch (e) { blob = f; }
-      if (S.sheet !== sh) return;
-      sh.photos.push({ blob, url: URL.createObjectURL(blob) });
-    }
-    sh.mode = "photo"; sh.results = null; sh.pick = null; sh.error = null;
-    renderSheet();
-  }
-  function onFoodPhoto(input) { const files = Array.from(input.files || []); input.value = ""; addFoodPhotos(files); }
-
   async function onProgressPhoto(input) {
     const f = input.files && input.files[0];
     input.value = "";
@@ -2230,176 +1823,6 @@ ${CL ? "" : `      <hr class="sep">
       if (ok && old) Photos.remove(old);
       toast("Photo saved on this phone");
     } catch (e) { saveError(e); }
-  }
-
-  // ---------- coach sync: optional, sends a copy of your log to YOUR private GitHub repo so the coach can read it ----------
-  const syncCfg = () => { const c = S.meta.sync; return c && /^[\w.-]+\/[\w.-]+$/.test(c.repo || "") && c.token ? c : null; };
-  const b64utf8 = (str) => {
-    const b = new TextEncoder().encode(str); let bin = "";
-    for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
-    return btoa(bin);
-  };
-  async function ghPut(cfg, path, b64, message) {
-    const url = `https://api.github.com/repos/${cfg.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
-    const headers = { Authorization: "Bearer " + cfg.token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let sha;
-      const g = await fetch(url, { headers, cache: "no-store" });
-      if (g.status === 401) throw new Error("The token was refused. Check it hasn't expired.");
-      if (g.status === 200) sha = (await g.json()).sha;
-      else if (g.status !== 404) throw new Error("GitHub answered " + g.status + " while checking " + path);
-      const r = await fetch(url, { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, headers), body: JSON.stringify({ message, content: b64, sha }) });
-      if (r.ok) return true;
-      if (r.status === 409 || r.status === 422) continue;
-      if (r.status === 403 || r.status === 404) throw new Error("No write access to " + cfg.repo + ". The token needs Contents: read and write on that repo.");
-      throw new Error("GitHub answered " + r.status + " while saving " + path);
-    }
-    throw new Error("GitHub kept refusing " + path + ". Try again in a minute.");
-  }
-  let syncing = false;
-  async function syncNow(manual) {
-    const cfg = syncCfg();
-    if (!cfg || syncing || Store.mode !== "device") return;
-    syncing = true;
-    if (manual && S.sheet && S.sheet.type === "settings") { S.sheet.syncBusy = true; S.sheet.syncMsg = null; renderSheet(); }
-    try {
-      const done = Object.assign({}, S.meta.syncedPhotos || {}), photoFiles = {};
-      if (cfg.photos !== false) {
-        for (const m of Object.values(S.col.measures)) {
-          for (const pose of POSES) {
-            const v = m && m.photos && m.photos[pose];
-            if (!v || String(v).startsWith("data:")) continue;
-            const path = `photos/${m.date}-${pose}.jpg`;
-            photoFiles[v] = path;
-            if (done[v]) continue;
-            const b = await Photos.blob(v);
-            if (!b) continue;
-            await ghPut(cfg, path, await blobToBase64(b), `Photo ${m.date} ${pose}`);
-            done[v] = path;
-          }
-        }
-        await Store.setMeta("syncedPhotos", done);
-      }
-      const body = JSON.stringify({ app: "beach-body", v: 2, exported: new Date().toISOString(), data: S.col, photoFiles });
-      await ghPut(cfg, "data.json", b64utf8(body), "Sync " + new Date().toISOString().slice(0, 16));
-      await Store.setMeta("syncLast", Date.now());
-      await Store.setMeta("syncErr", null);
-      if (manual) toast("Sent to your coach");
-    } catch (e) {
-      console.warn("sync failed", e);
-      const msg = e && e.message && !/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? e.message : "Couldn't reach GitHub. It will try again next time you open the app.";
-      await Store.setMeta("syncErr", msg);
-      if (manual) toast(msg, 5000);
-    } finally {
-      syncing = false;
-      if (S.sheet && S.sheet.type === "settings") { S.sheet.syncBusy = false; renderSheet(); }
-    }
-  }
-  // At most every 3 hours, when the app opens or comes back to the front.
-  function autoSync() {
-    if (!syncCfg() || document.hidden) return;
-    if (Date.now() - (S.meta.syncLast || 0) > 3 * 3600 * 1000) syncNow(false);
-  }
-
-  // ---------- backup ----------
-  async function exportBackup() {
-    toast("Preparing backup…", 20000);
-    try {
-      const photos = {};
-      for (const m of Object.values(S.col.measures)) {
-        for (const pose of POSES) {
-          const v = m && m.photos && m.photos[pose];
-          if (v && !String(v).startsWith("data:") && !photos[v]) { const b = await Photos.blob(v); if (b) photos[v] = await blobToDataURL(b); }
-        }
-      }
-      const body = JSON.stringify({ app: "beach-body", v: 2, exported: new Date().toISOString(), data: S.col, photos });
-      const url = URL.createObjectURL(new Blob([body], { type: "application/json" }));
-      const a = document.createElement("a");
-      a.href = url; a.download = `beach-body-backup-${today()}.json`;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
-      await Store.setMeta("lastBackup", today());
-      toast("Backup downloaded");
-      if (S.sheet && S.sheet.type === "settings") renderSheet();
-    } catch (e) { console.warn(e); toast("Couldn't make the backup. Try again."); }
-  }
-  async function onImport(input) {
-    const f = input.files && input.files[0];
-    input.value = "";
-    if (!f || !S.sheet) return;
-    try {
-      const j = JSON.parse(await f.text());
-      const data = (j && j.data) || j;
-      if (!data || typeof data !== "object" || !data.days) throw new Error("bad");
-      S.sheet.importData = data;
-      S.sheet.importPhotos = (j && j.photos) || {};
-      const count = (o, one, many) => { const n = Object.keys(o || {}).length; return `${n} ${n === 1 ? one : many}`; };
-      S.sheet.importInfo = `${count(data.days, "day", "days")}, ${count(data.workouts, "workout", "workouts")} and ${count(data.measures, "check-in", "check-ins")}`;
-      renderSheet();
-    } catch (e) { toast("That file isn't a Beach Body backup."); }
-  }
-  async function restoreBackup() {
-    const sh = S.sheet, data = sh.importData, photos = sh.importPhotos || {}, okId = /^[A-Za-z0-9_.~:@+-]{1,120}$/;
-    sh.importBusy = true; renderSheet();
-    let n = 0;
-    for (const c of Object.keys(S.col)) {
-      for (const id of Object.keys(data[c] || {})) {
-        let doc = data[c][id];
-        if (!okId.test(id) || !isObj(doc)) continue;
-        if (c === "measures" && isObj(doc.photos)) {
-          const ph = {};
-          for (const pose of POSES) {
-            const v = doc.photos[pose], src = v && (String(v).startsWith("data:") ? v : photos[v]);
-            if (src) { try { ph[pose] = await Photos.save(await (await fetch(src)).blob()); } catch (e) { /* skip unreadable photo */ } }
-          }
-          doc = Object.assign({}, doc, { photos: ph });
-        }
-        await Store.put(c, id, doc);
-        n++;
-      }
-    }
-    closeSheet();
-    toast(`Restored ${n} records`);
-  }
-
-  // ---------- review ----------
-  function reviewPrompt() {
-    const t = targets(), p = prof(), end = today(), st = exerciseStats();
-    const rows = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = addDays(end, -i), tot = totalsOf(d), dd = day(d);
-      rows.push({
-        date: d, weekday: DOW_SHORT[dow(d)], gymDone: gymDone(d),
-        gymLogged: workoutsOn(d).map((w) => w.title), liftPRs: workoutsOn(d).flatMap((w) => Object.keys(st.prs[w.id] || {}).map((k) => st.byKey.get(k).name)), cardio: cardioOf(d).map((c) => `${c.type} ${c.min || "?"} min${c.km ? " " + c.km + " km" : ""}`),
-        foodLogged: foodsOf(d).length > 0, kcal: r0(tot.kcal), protein: r0(tot.p), carbs: r0(tot.c), fat: r0(tot.f), fiber: r0(tot.fib), sodiumMg: r0(tot.na),
-        weightKg: dd.weight == null ? null : dd.weight, steps: dd.steps == null ? null : dd.steps, sleepH: dd.sleep == null ? null : dd.sleep, skincareDone: !!(dd.checks && dd.checks.skin),
-      });
-    }
-    // Everything about the person comes from their own Settings on this phone; nothing personal is in the code.
-    const said = (label, s) => (s ? `${label}, in their words: """${s}"""` : "");
-    const about = [
-      `${p.age ? p.age + "-year-old " : ""}${p.sex === "female" ? "woman" : "man"}. Lifting comes from Hevy and cardio is logged separately. Weeks start on Sunday.`,
-      said("Their goal", p.goalText), said("Training", p.trainNotes), said("Food", p.foodNotes),
-      `They can manage about ${p.proteinMax || 120} g protein a day at most.`,
-    ].filter(Boolean).join("\n");
-    const goals = [p.goalKg ? `weight ${p.goalKg} kg` : "", p.goalBf ? `body fat ${p.goalBf}%` : "", p.goalBelly ? `belly ${p.goalBelly} in` : ""].filter(Boolean).join(", ");
-    return `You are a direct, encouraging strength and nutrition coach. Write a weekly check-in addressed to the person as "you".
-About them:
-${about}
-Daily targets: ${t.kcal} kcal, ${t.p} g protein, ${t.c} g carbs, ${t.f} g fat, 35 g fiber. Step goal ${stepGoal()}. Height ${p.heightCm || "unknown"} cm. Goals: ${goals || "none set"}.
-Weight trend: ${rateCheck().short}.
-Last 7 days as JSON: ${JSON.stringify(rows)}
-Days with foodLogged false were not tracked, so don't count them as zero intake.
-Write plain text with no markdown, headings or bold. Exactly five lines, each starting with "• ": what went well, the biggest gap, one food fix naming specific Indian foods, one training or running note, and one concrete change for next week with a number. Under 140 words.`;
-  }
-  async function runReview() {
-    if (!aiOn()) { openSheet({ type: "settings" }); return; }
-    const r = (S.ui.review = { busy: true, text: "", err: null, ctl: new AbortController() });
-    render();
-    try { r.text = await AI.write(reviewPrompt(), { signal: r.ctl.signal, effort: "low" }); }
-    catch (e) { r.err = aiError(e) || null; }
-    r.busy = false; r.ctl = null;
-    render();
   }
 
   // ---------- toast & confirm ----------
@@ -2462,49 +1885,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       closeSheet();
     },
     delsaved(el) { if (!armed(el)) return; Store.patch("config", "meals", { items: { [el.dataset.id]: null } }).then(() => renderSheet()); },
-    async syncsave() {
-      const sh = S.sheet, repo = val("s-syncrepo").trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, ""), tok = val("s-synctok").trim();
-      const cur = S.meta.sync || {};
-      const token = tok || cur.token;
-      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { sh.syncMsg = "Enter the repo as owner/repo, for example manivannan-sudha/beach-body-data."; sh.syncOk = false; renderSheet(); return; }
-      if (!token || !/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) { sh.syncMsg = "That doesn't look like a GitHub token. Fine-grained ones start with github_pat_."; sh.syncOk = false; renderSheet(); return; }
-      await Store.setMeta("sync", { repo, token, photos: true });
-      await Store.setMeta("syncErr", null);
-      sh.syncMsg = "Saved. Sending your first copy…"; sh.syncOk = true; renderSheet();
-      await syncNow(true);
-      if (S.sheet) { S.sheet.syncMsg = S.meta.syncErr ? null : "Sent. Your coach can read it now."; S.sheet.syncOk = true; if (S.sheet.type === "settings") renderSheet(); }
-    },
-    syncnow() { syncNow(true); },
-    async syncoff(el) {
-      if (!armed(el)) return;
-      await Store.setMeta("sync", null); await Store.setMeta("syncErr", null); await Store.setMeta("syncLast", null); await Store.setMeta("syncedPhotos", null);
-      S.sheet.syncMsg = "Coach sync is off. The token was removed from this phone."; S.sheet.syncOk = true;
-      renderSheet();
-    },
-    async savekey() {
-      const k = val("s-key").trim(), sh = S.sheet;
-      if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(k)) { sh.keyMsg = "That doesn't look like an Anthropic API key. It starts with sk-ant-."; sh.keyOk = false; renderSheet(); return; }
-      await Store.setMeta("apiKey", k);
-      sh.keyMsg = "Key saved on this phone. Tap Test the key to check it."; sh.keyOk = true;
-      renderSheet(); scheduleRender();
-    },
-    async removekey(el) {
-      if (!armed(el)) return;
-      await Store.setMeta("apiKey", null);
-      AI.client = null;
-      S.sheet.keyMsg = "Key removed from this phone."; S.sheet.keyOk = true;
-      renderSheet(); scheduleRender();
-    },
-    async checkkey() {
-      const sh = S.sheet;
-      sh.keyBusy = true; sh.keyMsg = null; renderSheet();
-      try {
-        const out = await AI.json("Reply with ok set to true.", { type: "object", additionalProperties: false, required: ["ok"], properties: { ok: { type: "boolean" } } }, { effort: "low" });
-        sh.keyOk = !!(out && out.ok); sh.keyMsg = sh.keyOk ? "The key works." : "The key answered, but not as expected. Try again.";
-      } catch (e) { sh.keyOk = false; sh.keyMsg = aiError(e) || "Stopped."; }
-      sh.keyBusy = false;
-      if (S.sheet === sh) renderSheet();
-    },
     lockdevice(el) { if (!armed(el)) return; lsSet(ACCESS_KEY, null); location.reload(); },
     supaon() { const sh = S.sheet; supaAction(sh, () => Supa.enable(), null); },
     supalink() {
@@ -2531,17 +1911,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       renderSheet();
     },
     "food-mode"(el) { voiceStop(S.sheet); S.sheet.mode = el.dataset.mode; S.sheet.error = null; renderSheet(); if (el.dataset.mode === "search") setTimeout(() => { const q = $("#f-q"); if (q) q.focus(); }, 30); },
-    "food-estimate"() { estimateFood(); },
-    "food-unphoto"(el) {
-      const sh = S.sheet, p = sh.photos && sh.photos.splice(+el.dataset.i, 1)[0];
-      if (p) URL.revokeObjectURL(p.url);
-      grabFoodInputs(sh); renderSheet();
-    },
-    copylink() {
-      const p = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(appUrl()) : Promise.reject(new Error("no clipboard"));
-      p.then(() => toast("Link copied"), () => { const el = $("#s-link"); if (el) { el.focus(); el.select(); } toast("Link selected. Press Ctrl+C to copy."); });
-    },
-    "food-stop"() { if (S.sheet && S.sheet.ctl) S.sheet.ctl.abort(); },
     "food-pick"(el) {
       const f = S.sheet.opts && S.sheet.opts[el.dataset.fid];
       if (!f) return;
@@ -2623,16 +1992,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       if ($("#mn-save") && $("#mn-save").checked) saveMyFood(name, n, g);
       closeSheet();
     },
-    "res-del"(el) { const sh = S.sheet; sh.results.splice(+el.dataset.i, 1); if (!sh.results.length) sh.results = null; renderSheet(); },
-    "res-back"() { S.sheet.results = null; renderSheet(); },
-    "res-add"() {
-      const sh = S.sheet;
-      const list = sh.results.filter((r) => r.g > 0).map((r) => ({ name: r.name.trim() || "Food", g: r.g, n: scaleN(r.n0, r.g / r.g0), src: r.db ? "db" : "ai" }));
-      if (!list.length) { toast("Every item has 0 g"); return; }
-      addEntries(sh.date, sh.meal, list);
-      sh.results.filter((r) => r.save && !r.db && r.g > 0).forEach((r) => saveMyFood(r.name.trim() || "Food", scaleN(r.n0, r.g / r.g0), r.g));
-      closeSheet();
-    },
     entry(el) { openSheet({ type: "entry", id: el.dataset.id, date: S.ui.date }); },
     "entry-save"() {
       const sh = S.sheet, e = foodsOf(sh.date).find((x) => x.id === sh.id);
@@ -2687,24 +2046,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       }
       sh.parsed = w; sh.error = null; sh.link = null; renderSheet();
     },
-    async "hevy-ai"() {
-      const sh = S.sheet;
-      sh.text = val("h-text");
-      if (!sh.text.trim()) { sh.error = "Paste the workout first."; renderSheet(); return; }
-      if (!aiOn()) { sh.error = aiError({ code: "no_key" }); renderSheet(); return; }
-      sh.busy = true; sh.error = null; sh.ctl = new AbortController(); renderSheet();
-      try {
-        const j = await AI.json(`Extract this gym workout log. Weights in kg (convert lb by multiplying by 0.4536); use 0 kg for bodyweight sets. A timed set has its seconds in sec and 0 reps; a rep set has 0 sec. Date as YYYY-MM-DD, or an empty string if the text has none. durationMin is 0 when unknown. Skip warm-up notes that are not sets.\n\nWorkout text:\n"""${sh.text.slice(0, 20000)}"""`, WORKOUT_SCHEMA, { effort: "low", signal: sh.ctl.signal });
-        if (S.sheet !== sh) return;
-        const w = normalizeWorkout(j);
-        if (!w || !w.exercises.length) sh.error = "Claude couldn't find any sets in that text.";
-        else sh.parsed = w;
-      } catch (e) {
-        if (S.sheet !== sh) return;
-        sh.error = aiError(e) || null;
-      }
-      sh.busy = false; sh.ctl = null; renderSheet();
-    },
     "hevy-back"() { S.sheet.parsed = null; renderSheet(); },
     "hevy-save"() {
       const w = S.sheet.parsed;
@@ -2735,22 +2076,17 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     cmppose(el) { S.ui.cmpPose = el.dataset.pose; render(); },
     saveprofile() {
       const p = {
-        name: val("s-name").trim().slice(0, 40), age: num(val("s-age")), heightCm: num(val("s-h")), weightKg: num(val("s-w")),
+        age: num(val("s-age")), heightCm: num(val("s-h")), weightKg: num(val("s-w")),
         goalKg: num(val("s-goal")), goalBf: num(val("s-gbf")), goalBelly: num(val("s-gbelly")),
-        goalText: val("s-gtext").trim().slice(0, 300), foodNotes: val("s-food").trim().slice(0, 300), trainNotes: val("s-train").trim().slice(0, 300),
+        goalText: val("s-gtext").trim().slice(0, 300),
         sex: val("s-sex") || "male", activity: num(val("s-act")) || 1.55, deficit: num(val("s-def")) || 20, proteinMax: num(val("s-pmax")) || 120,
         stepGoal: num(val("s-steps")) || 6000,
         override: { kcal: num(val("o-kcal")), p: num(val("o-p")), c: num(val("o-c")), f: num(val("o-f")) },
       };
-      Store.put("config", "profile", p);
+      Store.put("config", "profile", Object.assign({}, S.col.config.profile || {}, p));
       closeSheet();
       toast("Profile and goals saved");
     },
-    export() { exportBackup(); },
-    "import-cancel"() { S.sheet.importData = null; renderSheet(); },
-    "import-go"() { if (!S.sheet.importBusy) restoreBackup(); },
-    review() { runReview(); },
-    "review-stop"() { if (S.ui.review && S.ui.review.ctl) S.ui.review.ctl.abort(); },
   };
 
   const INP = {
@@ -2801,13 +2137,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       sh.pick.qty = num(qEl.value) || 0;
       $("#p-prev").innerHTML = previewN(scaleN(sh.pick.f.per100, pickGrams(sh) / 100));
     },
-    "res-name"(el) { S.sheet.results[+el.dataset.i].name = el.value; },
-    "res-g"(el) {
-      const r = S.sheet.results[+el.dataset.i];
-      r.g = Math.max(0, num(el.value) || 0);
-      $("#res-n-" + el.dataset.i).innerHTML = resNums(r);
-      $("#res-total").innerHTML = resTotal(S.sheet.results);
-    },
     "entry-g"(el) {
       const sh = S.sheet, e = foodsOf(sh.date).find((x) => x.id === sh.id);
       if (!e) return;
@@ -2816,7 +2145,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     },
   };
   const CHG = {
-    "res-save"(el) { S.sheet.results[+el.dataset.i].save = el.checked; },
     mdate(el) { S.ui.bodyDate = /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? el.value : today(); render(); },
     cmpa(el) { S.ui.cmpA = el.value; render(); },
     cmpb(el) { S.ui.cmpB = el.value; render(); },
@@ -2844,9 +2172,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       patchDay(d, { [k]: v });
     } else if (el.matches("[data-file]")) {
       const kind = el.dataset.file;
-      if (kind === "foodphoto") onFoodPhoto(el);
-      else if (kind === "photo") onProgressPhoto(el);
-      else if (kind === "import") onImport(el);
+      if (kind === "photo") onProgressPhoto(el);
     } else if (el.matches("[data-change]")) {
       const fn = CHG[el.dataset.change];
       if (fn) fn(el);
@@ -2856,27 +2182,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     const el = e.target;
     if (el.matches && el.matches("[data-input]")) { const fn = INP[el.dataset.input]; if (fn) fn(el); }
   });
-  // Photos from the clipboard or dragged in from the desktop.
-  const foodSheetTakesPhotos = () => S.sheet && S.sheet.type === "food" && !S.sheet.results && !S.sheet.pick && !S.sheet.busy;
-  document.addEventListener("paste", (e) => {
-    const files = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
-    if (!files.length) return;
-    if (foodSheetTakesPhotos()) { e.preventDefault(); addFoodPhotos(files); }
-    else if (!S.sheet && S.ui.tab === "today") { e.preventDefault(); openSheet({ type: "food", meal: guessMeal(), mode: "photo", date: S.ui.date }); addFoodPhotos(files); }
-  });
-  document.addEventListener("dragover", (e) => {
-    if (!foodSheetTakesPhotos()) return;
-    e.preventDefault();
-    const zone = e.target.closest && e.target.closest("[data-drop]");
-    $$("[data-drop]").forEach((d) => d.classList.toggle("over", d === zone));
-  });
-  document.addEventListener("dragleave", (e) => { const z = e.target.closest && e.target.closest("[data-drop]"); if (z && !z.contains(e.relatedTarget)) z.classList.remove("over"); });
-  document.addEventListener("drop", (e) => {
-    if (!foodSheetTakesPhotos()) return;
-    e.preventDefault();
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length) addFoodPhotos(files);
-  });
   let resizeT = null, lastW = 0;
   window.addEventListener("resize", () => {
     clearTimeout(resizeT);
@@ -2885,7 +2190,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
 
   // ---------- passcode lock ----------
   // access.json holds a salt and a PBKDF2-SHA256 hash of the passcode, never the passcode itself.
-  // It keeps other people out of the app; the log and API key only ever live on each device anyway.
+  // It keeps other people out of the app; the log lives on each device and in your own Supabase copy.
   const ACCESS_KEY = "beachbody.access";
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -2947,12 +2252,11 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     started = true;
     render();
     lastW = ($("#view") && $("#view").clientWidth) || 0;
-    Store.init().then(dropCopiedCheckin).then(() => { loadCoach(); autoSync(); Supa.run(); });
+    Store.init().then(dropCopiedCheckin).then(dropOldMeta).then(() => Supa.run());
     // Pull Claude's changes when the app comes back to the front; push anything unsent when it goes to the back.
     let shownAt = Date.now();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) { if (Supa.pending()) Supa.run({ keepalive: true }); return; }
-      loadCoach(); autoSync();
       if (Date.now() - shownAt > 30000) { shownAt = Date.now(); Supa.run(); }
     });
     window.addEventListener("online", () => Supa.run());
@@ -2960,6 +2264,12 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
   // Earlier versions copied one check-in onto every device that opened the app (marked by the "firstCheckin"
   // meta key). On a device where nothing else was ever logged, that copy isn't anyone's data: remove it, once.
   // A device with its own logs keeps it, since there it's the real first check-in.
+  // Settings from removed features: the Anthropic API key, the GitHub Coach sync token, the old coach.json plan
+  // and backup dates. Cleared from the phone once, so no key or token is left behind.
+  async function dropOldMeta() {
+    if (Store.mode !== "device") return;
+    for (const k of ["apiKey", "sync", "syncErr", "syncLast", "syncedPhotos", "coach", "lastBackup"]) if (k in S.meta) await Store.setMeta(k, null);
+  }
   async function dropCopiedCheckin() {
     const d = S.meta.firstCheckin;
     if (Store.mode !== "device" || !d) return;
@@ -2979,7 +2289,7 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
     } catch (e) { /* ignore */ }
     const h = (location.hash || "").slice(1);
     if (["today", "train", "body", "trends"].includes(h)) S.ui.tab = h;
-    if (!CL && "serviceWorker" in navigator && location.protocol === "https:") {
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
       navigator.serviceWorker.register("sw.js").catch((e) => console.warn("offline support unavailable", e));
       // A new version took over: reload once so the screen runs it, but never in the middle of adding something.
       const hadController = !!navigator.serviceWorker.controller;
@@ -2994,7 +2304,6 @@ Write plain text with no markdown, headings or bold. Exactly five lines, each st
       document.addEventListener("focusout", () => setTimeout(reloadIfIdle, 300));
       updateWhenIdle = reloadIfIdle;
     }
-    if (CL) { start(); return; }
     const a = await loadAccess();
     const saved = lsGet(ACCESS_KEY);
     S.accessOn = !!a.hash || (!!a.offline && !!saved);
