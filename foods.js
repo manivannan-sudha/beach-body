@@ -1,5 +1,5 @@
 // Built-in Indian food table. Values are per 100 g (or 100 ml) as eaten, i.e. per cooked weight.
-// South Indian dishes are computed from standard home recipes (ingredient grams, oil absorbed when fried,
+// South Indian and common eat-out dishes are computed from recipes (ingredient grams, oil absorbed when fried,
 // and the cooked weight) using IFCT 2017 and USDA ingredient values. The rest are approximated from
 // IFCT 2017 and USDA FoodData Central, with home-style oil included in cooked dishes. Raw items (chicken, paneer,
 // soya chunks, oats, vegetables, dry dals and flours) are per 100 g as bought. Protein powders use the brands' label values.
@@ -131,6 +131,43 @@ window.FOOD_ROWS = [
   ["Soya chunks fry (air fryer)", "1 plate (50 g dry)", 125, 208, 21.8, 18.9, 5.12, 5.88, 3.71, 1.02, 482, 863, 122, 4.51, 120, 1.2, 0.4, 0.06, 0.02, "airfryer soya meal maker fry soya 65 nutrela"],
   ["Crispy chickpeas (air fryer)", "1 small bowl", 40, 315, 15, 46.3, 8.7, 13, 8.08, 1.1, 497, 505, 85.3, 5.09, 83.3, 2.55, 2.33, 0, 0, "airfryer chana roasted chickpeas kondakadalai"],
   ["Veg cutlet (air fryer)", "2 cutlets", 100, 126, 3.08, 21, 3.36, 2.91, 1.76, 0.51, 326, 378, 24.9, 0.99, 25.2, 0.4, 17.9, 0, 0, "airfryer cutlet veg tikki"],
+
+  // Eat-out: Indo-Chinese (restaurant portions and oil)
+  ["Veg fried rice", "1 plate", 350, 146, 2.48, 21.9, 5.29, 1.05, 1, 0.82, 291, 96.6, 17.4, 0.35, 14, 0.44, 4.94, 0, 0, "fried rice schezwan fried rice chinese fried rice veg schezwan rice"],
+  ["Chicken fried rice", "1 plate", 350, 154, 5.62, 19.3, 5.88, 0.77, 0.71, 1.05, 273, 125, 15.3, 0.42, 15.9, 0.66, 3.25, 0.06, 0.02, "fried rice chicken schezwan fried rice chinese fried rice"],
+  ["Veg noodles (hakka)", "1 plate", 350, 147, 3.83, 21.1, 5.32, 1.68, 1.94, 0.82, 313, 138, 16.9, 0.56, 19.3, 0.44, 9.11, 0, 0, "hakka noodles schezwan noodles chow mein chowmein chinese noodles"],
+  ["Chicken noodles (hakka)", "1 plate", 350, 158, 6.93, 19, 6.05, 1.36, 1.57, 1.07, 301, 164, 15.2, 0.62, 21, 0.67, 6.22, 0.06, 0.02, "chicken hakka noodles chicken schezwan noodles chicken chow mein chowmein"],
+  ["Gobi manchurian (dry)", "1 plate", 200, 202, 2.56, 20.4, 12.6, 2.05, 2.77, 1.95, 493, 258, 21.1, 0.61, 16.3, 0.31, 37.3, 0, 0, "gobi manchuri cauliflower manchurian gobhi manchurian"],
+  ["Veg manchurian (gravy)", "1 bowl", 200, 128, 1.46, 14.7, 7.19, 1.51, 2.34, 1.08, 451, 123, 19.5, 0.46, 10.2, 0.18, 14.7, 0, 0, "manchurian gravy veg balls"],
+  ["Gobi 65", "1 plate", 150, 202, 2.94, 18.9, 13.3, 2.33, 1.99, 2.17, 352, 289, 30.9, 0.73, 19.6, 0.4, 40.4, 0.02, 0.01, "cauliflower 65 cauliflower fry gobi fry gobhi 65"],
+  ["Chilli chicken (dry)", "1 plate", 200, 233, 14.9, 10.5, 14.6, 0.73, 1.59, 2.77, 501, 282, 15, 0.84, 23.7, 1.23, 10.4, 0.25, 0.07, "chicken chilli chilly chicken dragon chicken"],
+  ["Chilli paneer (dry)", "1 plate", 200, 271, 11.7, 11.1, 19.9, 0.77, 3.11, 9.1, 411, 151, 236, 0.4, 20.7, 1.54, 12.8, 0.34, 0.11, "paneer chilli chilly paneer"],
+  ["Chicken lollipop", "4 pieces", 140, 299, 20.1, 13.1, 18.4, 0.66, 0.4, 3.54, 492, 320, 16, 1.18, 29.7, 1.64, 0.31, 0.33, 0.1, "lollipop drums of heaven chicken wings"],
+  ["Sweet corn soup (veg)", "1 bowl", 250, 44, 0.76, 7.9, 1.27, 0.71, 1.72, 0.19, 197, 61.5, 4.19, 0.15, 6.24, 0.14, 2.42, 0, 0, "corn soup sweetcorn soup veg soup"],
+  ["Hot and sour soup (veg)", "1 bowl", 250, 37, 0.65, 6.21, 1.1, 0.75, 1.83, 0.17, 388, 74.1, 9.49, 0.26, 5.97, 0.09, 7.28, 0, 0, "hot n sour soup hot & sour soup manchow soup veg soup"],
+
+  // Eat-out: grills, rolls and fried chicken
+  ["Chicken shawarma (roll)", "1 roll", 190, 238, 12.1, 22.8, 10.8, 1.44, 1.6, 1.95, 527, 217, 45.6, 1.51, 24.3, 1.05, 5, 0.15, 0.04, "shawarma roll kuboos shawarma rumali shawarma arabian shawarma"],
+  ["Grilled chicken / al faham", "1 quarter (meat)", 160, 249, 28, 1.51, 14.5, 0.51, 0.5, 3.39, 592, 456, 28.2, 1.48, 40.3, 2.32, 1.49, 0.5, 0.14, "alfaham al faham grill chicken bbq chicken barbecue chicken charcoal chicken"],
+  ["Fried chicken (broasted / KFC)", "1 piece", 120, 264, 21.2, 11.2, 14.8, 0.57, 0.1, 3.04, 464, 327, 15.5, 1.14, 30, 1.71, 0.13, 0.35, 0.1, "kfc broasted chicken crispy fried chicken"],
+
+  // Eat-out: breads and gravies
+  ["Naan", "1 naan", 90, 283, 7.28, 53.1, 3.94, 1.84, 1.58, 0.72, 393, 85.3, 20.1, 0.82, 15.9, 0.52, 0.04, 0.03, 0.01, "nan plain naan tandoori naan"],
+  ["Butter naan", "1 naan", 97, 311, 6.87, 49.6, 8.99, 1.72, 1.48, 4.01, 409, 81.3, 20.4, 0.77, 15, 0.5, 0.04, 0.04, 0.01, "butter nan garlic naan garlic butter naan"],
+  ["Tandoori roti", "1 roti", 60, 255, 9.07, 51.8, 1.27, 8.25, 0.3, 0.23, 324, 270, 25.7, 2.7, 93.8, 1.95, 0, 0, 0, "tandoor roti tandoori rotti"],
+  ["Bhatura", "1 bhatura", 85, 372, 7.22, 50.7, 15.2, 1.82, 1.92, 2.46, 371, 92.2, 24.3, 0.79, 17.1, 0.55, 0.06, 0.04, 0.01, "bhature batura chole bhature chola bhatura"],
+  ["Kadai paneer", "1 katori", 150, 194, 8.69, 5.22, 15.5, 1.2, 2.88, 7.19, 341, 187, 178, 0.5, 19.9, 1.19, 18.3, 0.25, 0.08, "kadhai paneer karahi paneer paneer kadai"],
+  ["Salna (veg)", "1 katori", 150, 61, 0.68, 3.22, 5.31, 1.29, 1.29, 2.34, 295, 91.1, 9.11, 0.46, 8.01, 0.16, 3.25, 0, 0, "salna parotta salna empty salna parotta gravy"],
+
+  // Eat-out: chaat, sandwiches, pasta and cafe drinks
+  ["Pani puri", "6 puris", 150, 118, 2.65, 17.1, 4.42, 1.63, 3.38, 0.66, 393, 171, 15.2, 0.77, 19.4, 0.31, 4.44, 0, 0, "golgappa gol gappa puchka phuchka panipuri"],
+  ["Masala puri", "1 plate", 200, 134, 4.37, 16.8, 5.62, 3, 2.1, 0.8, 296, 153, 19.7, 1.19, 25, 0.61, 1.68, 0, 0, "masal puri chaat"],
+  ["Vada pav", "1 vada pav", 135, 242, 6.6, 31.1, 10.4, 3.4, 4.2, 2.31, 434, 368, 35.9, 2.03, 44.4, 0.78, 9.98, 0, 0, "wada pav vadapav pav vada"],
+  ["Veg grilled sandwich", "1 sandwich", 150, 182, 4.47, 27.5, 6.22, 2.11, 4.52, 3.34, 354, 232, 40.6, 1.41, 22.7, 0.45, 9.77, 0.01, 0, "bombay sandwich veg sandwich grilled sandwich toast sandwich"],
+  ["Pasta (red sauce, veg)", "1 plate", 300, 139, 4.21, 20.6, 4.52, 1.62, 2.71, 0.97, 191, 175, 28.5, 0.54, 19.7, 0.51, 6.97, 0.03, 0.01, "red sauce pasta arrabbiata penne tomato pasta"],
+  ["Pasta (white sauce, veg)", "1 plate", 300, 163, 5.61, 21.3, 6.04, 1.11, 2.99, 3.61, 229, 148, 80.8, 0.43, 20, 0.65, 1.68, 0.22, 0.05, "white sauce pasta alfredo creamy pasta penne"],
+  ["Cold coffee", "1 glass", 280, 91, 2.31, 10.6, 4.29, 0, 10.6, 2.71, 32.6, 118, 86.2, 0.03, 8.5, 0.29, 0, 0.29, 0.07, "iced coffee cafe coffee frappe"],
+  ["Milkshake", "1 glass", 275, 130, 3.09, 14.1, 6.76, 0.15, 13.6, 4.25, 50.2, 153, 115, 0.04, 11.1, 0.44, 0.13, 0.38, 0.12, "chocolate milkshake shake badam shake strawberry shake vanilla shake thick shake"],
   // ----- End of computed rows -----
 
   // Vegetables, raw (per 100 g as bought; potato, sweet potato and corn weigh about the same boiled). USDA FoodData Central, and IFCT 2017 via tools/food-recipes.js
