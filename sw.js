@@ -1,8 +1,8 @@
 // Offline support. App files: network first (fresh when online, cached copy when not).
 // Fonts from Google: cache first. Cloud sync (POST to Supabase) passes straight through.
-const CACHE = "beachbody-v36";
+const CACHE = "beachbody-v37";
 const SHELL = ["./", "index.html", "app.js", "foods.js", "manifest.webmanifest",
-  "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"];
+  "icons/belt-192.png", "icons/belt-512.png", "icons/belt-maskable-512.png", "icons/belt-touch-180.png"];
 const CDN_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 // "reload" skips the browser's own HTTP cache (GitHub Pages lets it keep files for 10 minutes),

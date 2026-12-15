@@ -2,7 +2,7 @@
 // South Indian dishes are computed from standard home recipes (ingredient grams, oil absorbed when fried,
 // and the cooked weight) using IFCT 2017 and USDA ingredient values. The rest are approximated from
 // IFCT 2017 and USDA FoodData Central, with home-style oil included in cooked dishes. Raw items (chicken, paneer,
-// soya chunks, oats) are per 100 g as bought. Protein powders use the brands' label values.
+// soya chunks, oats, vegetables, dry dals and flours) are per 100 g as bought. Protein powders use the brands' label values.
 // Row: [name, serving label, serving grams, kcal, protein, carbs, fat, fiber, sugar, satFat,
 //       sodium mg, potassium mg, calcium mg, iron mg, magnesium mg, zinc mg, vitC mg, B12 mcg, vitD mcg, search aliases]
 window.FOOD_ROWS = [
@@ -132,6 +132,52 @@ window.FOOD_ROWS = [
   ["Crispy chickpeas (air fryer)", "1 small bowl", 40, 315, 15, 46.3, 8.7, 13, 8.08, 1.1, 497, 505, 85.3, 5.09, 83.3, 2.55, 2.33, 0, 0, "airfryer chana roasted chickpeas kondakadalai"],
   ["Veg cutlet (air fryer)", "2 cutlets", 100, 126, 3.08, 21, 3.36, 2.91, 1.76, 0.51, 326, 378, 24.9, 0.99, 25.2, 0.4, 17.9, 0, 0, "airfryer cutlet veg tikki"],
   // ----- End of computed rows -----
+
+  // Vegetables, raw (per 100 g as bought; potato, sweet potato and corn weigh about the same boiled). USDA FoodData Central, and IFCT 2017 via tools/food-recipes.js
+  ["Potato", "1 medium", 150, 77, 2, 17, 0.1, 2.2, 0.8, 0.03, 6, 425, 12, 0.8, 23, 0.3, 19.7, 0, 0, "aloo urulaikizhangu urulai kizhangu batata boiled potato"],
+  ["Sweet potato", "1 medium", 130, 86, 1.57, 20.12, 0.05, 3, 4.18, 0.02, 55, 337, 30, 0.61, 25, 0.3, 2.4, 0, 0, "sakkaravalli kizhangu shakarkandi boiled sweet potato"],
+  ["Carrot", "1 medium", 70, 41, 0.93, 9.58, 0.24, 2.8, 4.74, 0.04, 69, 320, 33, 0.3, 12, 0.24, 5.9, 0, 0, "gajar karet"],
+  ["Beetroot", "1 medium", 100, 43, 1.61, 9.56, 0.17, 2.8, 6.76, 0.03, 78, 325, 16, 0.8, 23, 0.35, 4.9, 0, 0, "beet chukandar"],
+  ["Onion", "1 medium", 110, 40, 1.1, 9.3, 0.1, 1.7, 4.2, 0.04, 4, 146, 23, 0.2, 10, 0.17, 7.4, 0, 0, "vengayam pyaz kanda big onion small onion shallot sambar vengayam"],
+  ["Tomato", "1 medium", 100, 18, 0.9, 3.9, 0.2, 1.2, 2.6, 0.03, 5, 237, 10, 0.3, 11, 0.17, 14, 0, 0, "thakkali tamatar"],
+  ["Cucumber", "1 medium", 150, 15, 0.65, 3.63, 0.11, 0.5, 1.67, 0.04, 2, 147, 16, 0.28, 13, 0.2, 2.8, 0, 0, "vellarikkai kheera kakdi"],
+  ["Cabbage", "1 cup chopped", 90, 25, 1.3, 5.8, 0.1, 2.5, 3.2, 0.03, 18, 170, 40, 0.5, 12, 0.2, 36, 0, 0, "muttaikose patta gobi"],
+  ["Cauliflower", "1 cup florets", 100, 25, 1.92, 4.97, 0.28, 2, 1.91, 0.13, 30, 299, 22, 0.42, 15, 0.27, 48.2, 0, 0, "gobi phool gobi cauli"],
+  ["Broccoli", "1 cup florets", 90, 34, 2.82, 6.64, 0.37, 2.6, 1.7, 0.04, 33, 316, 47, 0.73, 21, 0.41, 89.2, 0, 0, ""],
+  ["Beans (French)", "1 cup chopped", 100, 31, 1.8, 7, 0.2, 2.7, 3.3, 0.04, 6, 211, 37, 1, 25, 0.24, 12, 0, 0, "french beans green beans beans"],
+  ["Capsicum (green)", "1 medium", 120, 20, 0.86, 4.64, 0.17, 1.7, 2.4, 0.06, 3, 175, 10, 0.34, 10, 0.13, 80.4, 0, 0, "bell pepper kudai milagai shimla mirch"],
+  ["Spinach / palak (raw)", "100 g", 100, 23, 2.9, 3.6, 0.4, 2.2, 0.4, 0.06, 79, 558, 99, 2.7, 79, 0.5, 28, 0, 0, "keerai palak greens raw spinach"],
+  ["Ladies finger / okra", "100 g", 100, 33, 1.93, 7.45, 0.19, 3.2, 1.48, 0.03, 7, 299, 82, 0.62, 57, 0.58, 23, 0, 0, "vendakkai bhindi okra ladysfinger"],
+  ["Brinjal", "1 small", 80, 25, 0.98, 5.88, 0.18, 3, 3.53, 0.03, 2, 229, 9, 0.23, 14, 0.16, 2.2, 0, 0, "kathirikkai baingan eggplant"],
+  ["Drumstick", "1 drumstick", 80, 37, 2.1, 8.53, 0.2, 3.2, 2, 0.03, 42, 461, 30, 0.36, 45, 0.45, 141, 0, 0, "murungakkai moringa"],
+  ["Bottle gourd", "1 cup", 120, 14, 0.62, 3.39, 0.02, 0.5, 1.7, 0, 2, 150, 26, 0.2, 11, 0.7, 10.1, 0, 0, "sorakkai lauki dudhi suraikkai"],
+  ["Ridge gourd", "1 cup", 100, 20, 1.2, 4.36, 0.2, 1.1, 1.7, 0.02, 3, 139, 20, 0.36, 14, 0.07, 12, 0, 0, "peerkangai turai"],
+  ["Bitter gourd", "1 medium", 100, 17, 1, 3.7, 0.17, 2.8, 1, 0.01, 5, 296, 19, 0.43, 17, 0.8, 84, 0, 0, "pavakkai karela"],
+  ["Pumpkin (yellow)", "1 cup", 120, 26, 1, 6.5, 0.1, 0.5, 2.76, 0.05, 1, 340, 21, 0.8, 12, 0.32, 9, 0, 0, "parangikkai kaddu"],
+  ["Chow chow (chayote)", "1 medium", 200, 19, 0.82, 4.51, 0.13, 1.7, 1.66, 0.03, 2, 125, 17, 0.34, 12, 0.74, 7.7, 0, 0, "chayote bangalore kathirikkai seemai kathirikai"],
+  ["Raw banana", "1 raw banana", 150, 110, 1.3, 27, 0.3, 2.5, 3, 0.1, 4, 450, 3, 0.6, 37, 0.14, 18, 0, 0, "vazhakkai kacha kela plantain"],
+  ["Sweet corn (boiled)", "1 cup kernels", 150, 96, 3.41, 20.98, 1.5, 2.4, 4.54, 0.2, 1, 218, 3, 0.45, 26, 0.62, 5.5, 0, 0, "corn makka cholam bhutta corn cup"],
+  ["Green peas", "1/2 cup", 70, 81, 5.42, 14.45, 0.4, 5.7, 5.67, 0.07, 5, 244, 25, 1.47, 33, 1.24, 40, 0, 0, "pattani matar frozen peas"],
+  ["Mushroom (button)", "1 cup sliced", 70, 22, 3.09, 3.26, 0.34, 1, 1.98, 0.05, 5, 318, 3, 0.5, 9, 0.52, 2.1, 0.04, 0.2, "kaalan mushrooms"],
+
+  // Staples as bought: dals, rice and flours dry (for the Dish builder), plus plain boiled chana and rajma
+  ["Toor dal (raw)", "1/4 cup", 50, 343, 22, 57, 1.5, 9, 2, 0.3, 17, 1100, 70, 3.9, 120, 2.8, 0, 0, 0, "thuvaram paruppu arhar pigeon pea dry dal uncooked"],
+  ["Moong dal (raw)", "1/4 cup", 50, 348, 24.5, 56, 1.2, 8, 2, 0.3, 15, 1150, 75, 3.9, 140, 2.7, 0, 0, 0, "pasi paruppu yellow moong split dry dal uncooked"],
+  ["Urad dal (raw)", "1/4 cup", 50, 340, 24, 52, 1.5, 12, 2, 0.1, 38, 980, 70, 4.3, 160, 3, 0, 0, 0, "ulundhu ulutham paruppu black gram dry dal uncooked"],
+  ["Chana dal (raw)", "1/4 cup", 50, 360, 21, 58, 5.3, 15, 5, 0.6, 24, 850, 56, 5, 130, 3.2, 1, 0, 0, "kadalai paruppu bengal gram dry dal uncooked"],
+  ["Green moong,  whole (raw)", "1/4 cup", 50, 334, 23.9, 56.7, 1.2, 16, 6.6, 0.35, 15, 1246, 132, 6.7, 189, 2.7, 4.8, 0, 0, "pachai payaru whole green gram mung beans dry"],
+  ["Chickpeas (boiled)", "1 cup", 160, 164, 8.9, 27.4, 2.6, 7.6, 4.8, 0.27, 7, 291, 49, 2.9, 48, 1.5, 1.3, 0, 0, "kabuli chana kondakadalai kala chana black chana boiled chana plain"],
+  ["Rajma (boiled)", "1 cup", 170, 127, 8.67, 22.8, 0.5, 6.4, 0.32, 0.07, 2, 405, 28, 2.94, 45, 1.07, 1.2, 0, 0, "kidney beans boiled rajma plain"],
+  ["Rice (raw)", "1/4 cup", 50, 356, 7.9, 78.2, 0.5, 2.8, 0.1, 0.15, 3, 110, 7, 0.65, 19, 1.2, 0, 0, 0, "arisi raw rice uncooked dry rice ponni sona masoori"],
+  ["Wheat flour / atta", "1/4 cup", 30, 340, 12.1, 69, 1.7, 11, 0.4, 0.3, 2, 360, 34, 3.6, 125, 2.6, 0, 0, 0, "godhumai maavu chapati flour whole wheat flour"],
+  ["Rava / sooji", "1/4 cup", 40, 360, 12.7, 72.8, 1.05, 3.9, 0.3, 0.15, 1, 186, 17, 1.2, 47, 1.05, 0, 0, 0, "semolina suji ravai bombay rava"],
+  ["Ragi flour", "1/4 cup", 30, 320, 7.2, 66.8, 1.9, 11.2, 0.5, 0.3, 11, 400, 364, 4.6, 146, 2.5, 0, 0, 0, "finger millet kezhvaragu nachni ragi maavu"],
+  ["Besan (gram flour)", "1/4 cup", 25, 387, 22.4, 57.8, 6.7, 10.8, 10.9, 0.7, 64, 846, 45, 4.9, 166, 2.8, 0, 0, 0, "kadalai maavu chickpea flour gram flour"],
+  ["Poha (raw)", "1 cup", 50, 346, 6.6, 77, 1.2, 3.5, 0.2, 0.2, 10, 120, 20, 4.5, 40, 1, 0, 0, 0, "aval avalakki flattened rice beaten rice dry"],
+  ["Coconut (fresh,  grated)", "2 tbsp", 20, 354, 3.3, 15.2, 33.5, 9, 6.2, 29.7, 20, 356, 14, 2.4, 32, 1.1, 3.3, 0, 0, "thengai thuruval tengai grated coconut"],
+  ["Milk (double toned,  1.5%)", "1 glass", 250, 46, 3.1, 4.8, 1.5, 0, 4.8, 1, 44, 150, 120, 0.03, 11, 0.4, 0, 0.45, 0.3, "doodh low fat milk"],
+  ["Cheese (slice / mozzarella)", "1 slice", 20, 290, 22, 2.5, 21.5, 0, 1, 13, 630, 75, 500, 0.4, 20, 2.8, 0, 1.2, 0.3, "cheese slice amul mozzarella processed cheese"],
+  ["Strawberry", "1 cup", 150, 32, 0.67, 7.68, 0.3, 2, 4.89, 0.02, 1, 153, 16, 0.41, 13, 0.14, 58.8, 0, 0, "strawberries"],
 
   // Breads & grains
   ["Plain paratha", "1 paratha", 80, 320, 7, 45, 13, 5, 1, 4, 350, 200, 30, 2.5, 60, 1.3, 0, 0, 0, "lachha paratha"],
