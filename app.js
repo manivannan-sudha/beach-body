@@ -35,7 +35,9 @@
   const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const parseISO = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
   const addDays = (s, n) => { const d = parseISO(s); d.setDate(d.getDate() + n); return iso(d); };
-  const today = () => iso(new Date());
+  // The day ends at 4 AM, not midnight: anything logged while still awake after midnight counts toward that day.
+  const DAY_ENDS_H = 4;
+  const today = () => iso(new Date(Date.now() - DAY_ENDS_H * 36e5));
   // Weeks start on Sunday.
   const dow = (s) => parseISO(s).getDay(); // Sunday = 0
   const weekStartOf = (s) => addDays(s, -dow(s));
@@ -58,7 +60,9 @@
     { k: "b12", label: "Vitamin B12", unit: "mcg", min: 2.4 },
     { k: "vd", label: "Vitamin D", unit: "mcg", min: 15 },
   ];
-  const MEALS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["snack", "Snacks"], ["dinner", "Dinner"], ["other", "Other"]];
+  const MEALS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["snack", "Snacks"], ["dinner", "Dinner"], ["late", "Late night"], ["other", "Other"]];
+  // Shown first when adding to Late night: light foods, most protein per calorie first.
+  const LATE_PICKS = ["Greek yogurt (plain)", "Whey protein", "Milk (double toned, 1.5%)", "Curd / dahi (whole milk)", "Buttermilk / chaas", "Roasted chana", "Cucumber", "Banana"];
   const mealLabel = (k) => (MEALS.find((m) => m[0] === k) || [k, "Other"])[1];
   const CARDIO = [["run", "Run"], ["walk", "Walk"], ["cycle", "Indoor cycling"], ["swim", "Swim"], ["football", "Football"], ["other", "Other"]];
   const cardioLabel = (k) => (CARDIO.find((c) => c[0] === k) || [k, cap(String(k || "Cardio"))])[1];
@@ -623,7 +627,7 @@
   function guessMeal() {
     if (S.ui.date !== today()) return "lunch";
     const h = new Date().getHours() + new Date().getMinutes() / 60;
-    return h < 11 ? "breakfast" : h < 15.5 ? "lunch" : h < 19 ? "snack" : "dinner";
+    return h >= 23 || h < DAY_ENDS_H ? "late" : h < 11 ? "breakfast" : h < 15.5 ? "lunch" : h < 19 ? "snack" : "dinner";
   }
 
   function srcLabel(src) { return { ai: "Claude estimate", claude: "Logged by Claude", manual: "Manual", mine: "My food" }[src] || ""; }
@@ -639,6 +643,8 @@
     ${MEALS.map(([k, label]) => {
       const list = items.filter((e) => (e.meal || "other") === k);
       if (k === "other" && !list.length) return "";
+      // Late night shows only when something is logged there, or when it's late now.
+      if (k === "late" && !list.length && !(d === today() && guessMeal() === "late")) return "";
       const sum = list.reduce((a, e) => addN(a, e.n), zeroN());
       const canCopy = !list.length && yItems.some((e) => e.meal === k);
       return `<div class="meal"><div class="meal-h"><div class="meal-t"><h3>${label}</h3>${list.length ? `<span class="sum">${fmt(sum.kcal)} kcal · ${fmt(sum.p)} g protein</span>` : ""}</div>
@@ -1053,7 +1059,7 @@
     if (v("v-text") !== undefined) sh.vtext = v("v-text");
   }
   // ----- voice panel -----
-  const APP_VERSION = 38; // keep in step with CACHE in sw.js; shown in Settings
+  const APP_VERSION = 39; // keep in step with CACHE in sw.js; shown in Settings
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   function voicePanel(sh) {
     return `${SpeechRec ? `<button class="btn ${sh.listening ? "rec" : "primary"} wide" data-act="voice-mic" id="v-mic">${I.mic}${sh.listening ? "Listening… tap to stop" : sh.vtext ? "Tap and say more" : "Tap and speak"}</button>`
@@ -1062,7 +1068,7 @@
         <textarea id="v-text" rows="3" data-input="voice-text" placeholder="dinner chicken breast 100 grams, 1 chapati, snacks 1 black coffee">${esc(sh.vtext || "")}</textarea></label>
       ${sh.verror ? `<p class="err">${esc(sh.verror)}</p>` : ""}
       <div id="v-items">${voiceList(sh)}</div>
-      <small>Say a meal (breakfast, lunch, snacks, dinner), then each food with its amount: "1 chapati", "chicken breast 100 grams", "2 idlis". Anything before a meal word goes to ${esc(mealLabel(sh.meal))}. Your phone's speech-to-text turns speech into words; the foods are read on this phone, with no AI.</small>`;
+      <small>Say a meal (breakfast, lunch, snacks, dinner, late night), then each food with its amount: "1 chapati", "chicken breast 100 grams", "2 idlis". Anything before a meal word goes to ${esc(mealLabel(sh.meal))}. Your phone's speech-to-text turns speech into words; the foods are read on this phone, with no AI.</small>`;
   }
   function voiceRowN(it) {
     const f = it.cands[it.fi], g = voiceGrams(it);
@@ -1254,7 +1260,7 @@
   // ----- Voice logging: the phone's speech-to-text gives the words, and this reads them against the
   // food list with no AI. "dinner chicken breast 100 grams, 1 chapati, snacks 1 black coffee" becomes
   // three items: meal words switch the meal, a number starts an item, and grams after a food belong to it.
-  const V_MEALS = { breakfast: "breakfast", lunch: "lunch", dinner: "dinner", supper: "dinner", snack: "snack", snacks: "snack" };
+  const V_MEALS = { breakfast: "breakfast", lunch: "lunch", dinner: "dinner", supper: "dinner", snack: "snack", snacks: "snack", late: "late", midnight: "late" };
   const V_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100, half: 0.5, quarter: 0.25 };
   const V_WEIGHT = { g: 1, gm: 1, gms: 1, gram: 1, grams: 1, gr: 1, grm: 1, grms: 1, ml: 1, mls: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1, kg: 1000, kgs: 1000, kilo: 1000, kilos: 1000, kilogram: 1000, kilograms: 1000, l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000, ltr: 1000 };
   const V_COUNT = new Set("piece pieces pc pcs nos serving servings plate plates bowl bowls katori katoris cup cups glass glasses scoop scoops slice slices tumbler tumblers bottle bottles tbsp tablespoon tablespoons tsp teaspoon teaspoons spoon spoons handful handfuls packet packets pack packs ladle ladles".split(" "));
@@ -1383,8 +1389,9 @@
     return out;
   }
   const savedMeals = () => (S.col.config.meals && S.col.config.meals.items) || {};
-  function foodRow(f) {
-    return `<li class="fopt" data-act="food-pick" data-fid="${esc(f.id)}" role="button" tabindex="0"><div class="nm">${esc(f.name)}<small>${esc(f.serving.label)}${/ g$/.test(f.serving.label) ? "" : " · " + fmt(f.serving.g) + " g"}${f.mine ? " · My food" : ""}</small></div><div class="k">${fmt((f.per100.kcal * f.serving.g) / 100)}<small> kcal</small></div></li>`;
+  function foodRow(f, showP) {
+    const p = showP ? " · " + fmt((f.per100.p * f.serving.g) / 100) + " g protein" : "";
+    return `<li class="fopt" data-act="food-pick" data-fid="${esc(f.id)}" role="button" tabindex="0"><div class="nm">${esc(f.name)}<small>${esc(f.serving.label)}${/ g$/.test(f.serving.label) ? "" : " · " + fmt(f.serving.g) + " g"}${f.mine ? " · My food" : ""}${p}</small></div><div class="k">${fmt((f.per100.kcal * f.serving.g) / 100)}<small> kcal</small></div></li>`;
   }
   function foodOptions(sh) {
     const res = searchFoods(sh.query || "");
@@ -1394,22 +1401,23 @@
       const mealHits = Object.keys(sm0).filter((id) => sm0[id] && Array.isArray(sm0[id].items) && normName(sm0[id].name).includes(qn));
       const mealHtml = mealHits.length ? `<span class="eyebrow">Saved meals</span><ul class="flist">${mealHits.map((id) => { const m = sm0[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0); return `<li class="fopt" data-act="addsaved" data-id="${esc(id)}" role="button" tabindex="0"><div class="nm">${esc(m.name)}<small>${esc(m.items.map((e) => e.name).join(", ").slice(0, 80))}</small></div><div class="k">${fmt(k)}<small> kcal</small></div></li>`; }).join("")}</ul>` : "";
       if (!res.length) return mealHtml || `<p class="empty">No match. Try another word, or add it under Manual.</p>`;
-      return `${mealHtml}<ul class="flist">${res.map(foodRow).join("")}</ul>`;
+      return `${mealHtml}<ul class="flist">${res.map((f) => foodRow(f)).join("")}</ul>`;
     }
     const mine = myFoodList().sort((a, b) => b.t - a.t).slice(0, 8);
     const mineNames = new Set(mine.map((f) => f.name.toLowerCase()));
     const recent = recentFoods().filter((f) => !mineNames.has(f.name.toLowerCase()));
-    sh.opts = Object.fromEntries(mine.concat(recent).map((f) => [f.id, f]));
+    const late = sh.meal === "late" ? LATE_PICKS.map(foodByName).filter(Boolean) : [];
+    sh.opts = Object.fromEntries(late.concat(mine, recent).map((f) => [f.id, f]));
     const sm = savedMeals(), smIds = Object.keys(sm).filter((id) => sm[id] && Array.isArray(sm[id].items));
-    let html = "";
+    let html = late.length ? `<span class="eyebrow">Light late-night picks</span><ul class="flist">${late.map((f) => foodRow(f, true)).join("")}</ul>` : "";
     if (smIds.length) {
       html += `<span class="eyebrow">Saved meals</span><ul class="flist">${smIds.map((id) => {
         const m = sm[id], k = m.items.reduce((a, e) => a + (Number(e.n && e.n.kcal) || 0), 0);
         return `<li class="fopt" data-act="addsaved" data-id="${esc(id)}" role="button" tabindex="0"><div class="nm">${esc(m.name)}<small>${esc(m.items.map((e) => e.name).join(", ").slice(0, 80))}</small></div><div class="k">${fmt(k)}<small> kcal</small></div></li>`;
       }).join("")}</ul>`;
     }
-    if (mine.length) html += `<span class="eyebrow">My foods</span><ul class="flist">${mine.map(foodRow).join("")}</ul>`;
-    if (recent.length) html += `<span class="eyebrow">Recent</span><ul class="flist">${recent.map(foodRow).join("")}</ul>`;
+    if (mine.length) html += `<span class="eyebrow">My foods</span><ul class="flist">${mine.map((f) => foodRow(f)).join("")}</ul>`;
+    if (recent.length) html += `<span class="eyebrow">Recent</span><ul class="flist">${recent.map((f) => foodRow(f)).join("")}</ul>`;
     return html || `<p class="empty">Type to search Indian foods and dishes. Foods you save show up here too.</p>`;
   }
   const previewN = (n) => `<div class="preview-n"><div><b>${fmt(n.kcal)}</b><span>kcal</span></div><div><b>${fmt(n.p, 1)}</b><span>protein</span></div><div><b>${fmt(n.c, 1)}</b><span>carbs</span></div><div><b>${fmt(n.f, 1)}</b><span>fat</span></div></div>`;
